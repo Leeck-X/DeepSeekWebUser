@@ -1,0 +1,558 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#0f1014">
+<title>DS 口袋 · 单人聊天</title>
+<style>
+:root{
+  --bg:#0f1014; --bg2:#17181f; --bg3:#1e2028; --line:#2a2c36;
+  --text:#e8e9ee; --muted:#9a9cab; --brand:#5b5ff0; --brand2:#7d81ff;
+  --ok:#35c07f; --warn:#e8a33d; --err:#e05656;
+  --radius:14px; --radius-s:10px;
+  --safe-b: env(safe-area-inset-bottom, 0px);
+}
+*{box-sizing:border-box; -webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);
+  font:15px/1.6 -apple-system,"PingFang SC","Noto Sans SC",system-ui,sans-serif;
+  overscroll-behavior:none}
+button{font:inherit;color:inherit;background:none;border:none;cursor:pointer}
+input,textarea,select{font:inherit;color:var(--text);background:var(--bg3);
+  border:1px solid var(--line);border-radius:var(--radius-s);padding:10px 12px;width:100%}
+input:focus,textarea:focus,select:focus{outline:none;border-color:var(--brand)}
+/* ---------- 布局 ---------- */
+#app{display:flex;flex-direction:column;height:100%}
+header{display:flex;align-items:center;gap:8px;padding:10px 12px;
+  padding-top:calc(10px + env(safe-area-inset-top,0px));
+  background:var(--bg2);border-bottom:1px solid var(--line)}
+header .title{font-weight:600}
+header .sub{color:var(--muted);font-size:12px;margin-left:auto;text-align:right}
+main{flex:1;overflow-y:auto;-webkit-overflow-scrolling:touch}
+nav{display:flex;background:var(--bg2);border-top:1px solid var(--line);
+  padding-bottom:var(--safe-b)}
+nav button{flex:1;padding:10px 0 12px;color:var(--muted);font-size:12px}
+nav button.on{color:var(--brand2)}
+nav button .ico{display:block;font-size:20px;line-height:1.2}
+.view{display:none;height:100%}
+.view.on{display:flex;flex-direction:column}
+/* ---------- 聊天 ---------- */
+#msgs{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
+.bubble{max-width:86%;padding:9px 12px;border-radius:var(--radius);
+  white-space:pre-wrap;word-break:break-word;font-size:15px}
+.bubble.user{align-self:flex-end;background:var(--brand);color:#fff;
+  border-bottom-right-radius:4px}
+.bubble.assistant{align-self:flex-start;background:var(--bg3);
+  border-bottom-left-radius:4px}
+.bubble.error{align-self:stretch;background:rgba(224,86,86,.12);
+  border:1px solid var(--err);color:#ff9b9b;font-size:13px}
+.bubble .meta{display:block;font-size:11px;color:var(--muted);margin-top:4px;
+  text-align:right}
+details.think{margin-bottom:6px;font-size:12px;color:var(--muted);
+  border:1px dashed var(--line);border-radius:8px;padding:4px 8px}
+details.think summary{cursor:pointer;color:var(--brand2)}
+details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-top:4px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0}
+.chip{font-size:11px;color:var(--brand2);background:var(--bg3);
+  border:1px solid var(--line);border-radius:999px;padding:2px 8px}
+#composer{display:flex;gap:8px;align-items:flex-end;padding:8px 10px 10px;
+  background:var(--bg2);border-top:1px solid var(--line)}
+#input{flex:1;resize:none;max-height:33vh;min-height:40px;padding:9px 12px}
+#send{width:46px;height:46px;border-radius:50%;background:var(--brand);
+  color:#fff;font-size:20px;flex:none;display:flex;align-items:center;justify-content:center}
+#send.stop{background:var(--err)}
+#filebtn{width:42px;height:42px;border-radius:var(--radius-s);flex:none;
+  background:var(--bg3);border:1px solid var(--line);font-size:19px;color:var(--muted)}
+.typing{align-self:flex-start;color:var(--muted);font-size:12px;padding:2px 6px;
+  animation:blink 1.2s infinite}
+@keyframes blink{50%{opacity:.4}}
+#ctxbar{display:flex;gap:8px;align-items:center;padding:4px 12px;
+  background:var(--bg2);font-size:11px;color:var(--muted);flex-wrap:wrap}
+.meter{flex:1;height:4px;background:var(--bg3);border-radius:2px;overflow:hidden;
+  min-width:60px}
+.meter i{display:block;height:100%;background:var(--brand2);width:0%}
+/* ---------- 设置 / 日志 ---------- */
+.panel{padding:14px 14px 30px;overflow-y:auto;flex:1}
+.panel h3{font-size:13px;color:var(--brand2);margin:18px 0 8px}
+.panel h3:first-child{margin-top:0}
+.row{margin:10px 0}
+.row label{display:block;font-size:12px;color:var(--muted);margin-bottom:5px}
+.row .hint{font-size:11px;color:var(--muted);margin-top:4px}
+.btnline{display:flex;gap:8px;flex-wrap:wrap;margin:10px 0}
+.btn{background:var(--bg3);border:1px solid var(--line);border-radius:var(--radius-s);
+  padding:9px 14px;font-size:13px}
+.btn.primary{background:var(--brand);border-color:var(--brand);color:#fff}
+.btn.danger{border-color:var(--err);color:var(--err)}
+.btn.on{border-color:var(--brand2);color:var(--brand2)}
+#logs{display:flex;flex-direction:column;gap:6px}
+.logline{font-size:12px;background:var(--bg3);border-radius:8px;padding:6px 9px;
+  white-space:pre-wrap;word-break:break-all}
+.logline .t{color:var(--muted);margin-right:6px}
+.logline.ERROR{border:1px solid rgba(224,86,86,.4)}
+.logline .lv{font-weight:600;margin-right:6px}
+.logline.INFO .lv{color:var(--ok)} .logline.ERROR .lv{color:var(--err)}
+.logline.WARN .lv{color:var(--warn)}
+.logline .tag{color:var(--brand2);margin-right:6px}
+.empty{color:var(--muted);text-align:center;padding:40px 0;font-size:13px}
+</style>
+</head>
+<body>
+<div id="app">
+  <header>
+    <span class="title">DS 口袋</span>
+    <span class="sub"><span id="hmodel">deepseek-chat</span><br>
+      <span id="hbal">余额 未查询</span></span>
+  </header>
+
+  <!-- 聊天 -->
+  <section class="view on" id="view-chat">
+    <div id="ctxbar">
+      <span id="ctxtext">上下文 0 / 39k</span>
+      <div class="meter"><i id="ctxfill"></i></div>
+      <button id="regen" style="font-size:11px;color:var(--muted)">重新生成</button>
+    </div>
+    <div id="msgs"><div class="empty">还没有消息</div></div>
+    <div id="composer">
+      <button id="filebtn" title="附件">📎</button>
+      <textarea id="input" placeholder="输入消息…" rows="1"></textarea>
+      <button id="send">➤</button>
+    </div>
+    <input type="file" id="fileinput" multiple hidden>
+  </section>
+
+  <!-- 设置 -->
+  <section class="view" id="view-settings">
+    <div class="panel">
+      <h3>API</h3>
+      <div class="row"><label>API 地址（OpenAI 兼容）</label>
+        <input id="c_base" placeholder="https://api.deepseek.com"></div>
+      <div class="row"><label>API Key</label>
+        <input id="c_key" type="password" placeholder="sk-…"
+          autocomplete="off"></div>
+      <div class="row"><label>模型</label>
+        <select id="c_model">
+          <option>deepseek-chat</option><option>deepseek-reasoner</option>
+        </select></div>
+      <div class="btnline">
+        <button class="btn" id="testconn">测试连接</button>
+        <button class="btn" id="refbal">查询余额</button>
+      </div>
+      <div class="row"><label>系统提示词（可空）</label>
+        <textarea id="c_sys" rows="3" placeholder="你是一个…"></div>
+
+      <h3>上下文缓冲</h3>
+      <div class="row"><label>模型上下文窗口（token）</label>
+        <select id="c_win">
+          <option value="32768">32k</option>
+          <option value="65536">64k（默认）</option>
+          <option value="131072">128k</option>
+        </select></div>
+      <div class="row"><label>缓冲率 <b id="ratioval">60%</b>
+        （窗口里留给历史的比例，其余留给回复与余量）</label>
+        <input id="c_ratio" type="range" min="10" max="90" value="60"></div>
+      <div class="hint" id="budgethint"></div>
+
+      <h3>发送参数</h3>
+      <div class="row"><label>温度 <b id="tempval">1.0</b></label>
+        <input id="c_temp" type="range" min="0" max="2" step="0.1" value="1"></div>
+      <div class="row"><label>单条输入字符上限</label>
+        <input id="c_maxin" type="number" value="8000"></div>
+
+      <h3>数据</h3>
+      <div class="btnline">
+        <button class="btn danger" id="clearchat">清空对话</button>
+        <button class="btn danger" id="clearlogs">清空日志</button>
+      </div>
+      <div class="hint">设置保存在浏览器本地（localStorage）。</div>
+      <div style="height:20px"></div>
+      <button class="btn primary" id="savecfg" style="width:100%">保存设置</button>
+    </div>
+  </section>
+
+  <!-- 日志 -->
+  <section class="view" id="view-logs">
+    <div class="panel">
+      <div class="btnline">
+        <button class="btn" id="copylogs">复制全部</button>
+        <button class="btn danger" id="clearlogs2">清空</button>
+      </div>
+      <div id="logs"></div>
+    </div>
+  </section>
+</div>
+
+<nav>
+  <button class="on" data-v="chat"><span class="ico">💬</span>聊天</button>
+  <button data-v="settings"><span class="ico">⚙️</span>设置</button>
+  <button data-v="logs"><span class="ico">📋</span>日志</button>
+</nav>
+
+<script>
+'use strict';
+/* ================= 存储 ================= */
+const store = {
+  get(k, d){ try{ const v = localStorage.getItem('dsapp_'+k);
+    return v == null ? d : JSON.parse(v); }catch(e){ return d; } },
+  set(k, v){ try{ localStorage.setItem('dsapp_'+k, JSON.stringify(v)); }catch(e){} }
+};
+const DEF = {
+  base: 'https://api.deepseek.com', key: '', model: 'deepseek-chat',
+  sys: '', win: 65536, ratio: 60, temp: 1.0, maxin: 8000
+};
+let cfg = Object.assign({}, DEF, store.get('cfg', {}));
+let msgs = store.get('msgs', []);        // {role, content, reasoning?, files?}
+let logs = store.get('logs', []);
+let busy = false, ctrl = null;
+
+/* ================= 工具 ================= */
+const $ = s => document.querySelector(s);
+const est = t => { t = t || '';
+  let cjk = 0; for (const ch of t) if (ch.charCodeAt(0) > 0x2e7f) cjk++;
+  return cjk * 0.7 + (t.length - cjk) / 3.5; };
+function log(level, tag, text){
+  logs.unshift({t: Date.now(), level, tag, text: String(text).slice(0, 900)});
+  if (logs.length > 200) logs.length = 200;
+  store.set('logs', logs); renderLogs();
+}
+const fmtT = ts => { const d = new Date(ts);
+  return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2)+':'
+    +('0'+d.getSeconds()).slice(-2); };
+
+/* ================= 视图切换 ================= */
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x===b));
+  document.querySelectorAll('.view').forEach(v => v.classList.remove('on'));
+  $('#view-' + b.dataset.v).classList.add('on');
+  if (b.dataset.v === 'logs') renderLogs();
+});
+
+/* ================= 聊天渲染 ================= */
+function bubbleEl(m, idx){
+  const d = document.createElement('div');
+  d.className = 'bubble ' + m.role + (m.error ? ' error' : '')
+    + (m.live ? ' live' : '');
+  if (m.files){
+    const c = document.createElement('div'); c.className = 'chips';
+    m.files.forEach(f => {
+      const s = document.createElement('span'); s.className = 'chip';
+      s.textContent = (f.img ? '🖼 ' : '📄 ') + f.name;
+      c.appendChild(s);
+    });
+    d.appendChild(c);
+  }
+  if (m.reasoning){
+    const t = document.createElement('details'); t.className = 'think';
+    t.innerHTML = '<summary>思考过程</summary>';
+    const b = document.createElement('div'); b.className = 'body';
+    b.textContent = m.reasoning; t.appendChild(b); d.appendChild(t);
+  }
+  const body = document.createElement('span');
+  body.textContent = m.content || ''; d.appendChild(body);
+  if (m.usage) { const meta = document.createElement('span');
+    meta.className = 'meta'; meta.textContent =
+    `↑${m.usage.prompt_tokens} ↓${m.usage.completion_tokens} tok`;
+    d.appendChild(meta); }
+  d.onclick = () => { if (m.role === 'user' && m.content &&
+      !confirm('复制这条消息？')) return;
+    if (m.role === 'user') navigator.clipboard && navigator.clipboard.writeText(m.content); };
+  return d;
+}
+function renderMsgs(){
+  const box = $('#msgs'); box.innerHTML = '';
+  if (!msgs.length){ box.innerHTML = '<div class="empty">还没有消息</div>'; }
+  msgs.forEach((m, i) => box.appendChild(bubbleEl(m, i)));
+  box.scrollTop = box.scrollHeight;
+}
+function pushMsg(m){ msgs.push(m);
+  if (msgs.length > 100) msgs.splice(0, msgs.length - 100);
+  store.set('msgs', msgs); renderMsgs(); }
+
+/* ================= 上下文窗口 ================= */
+function budget(){ return cfg.win * (cfg.ratio / 100); }
+function buildMessages(){
+  const out = cfg.sys ? [{role:'system', content: cfg.sys}] : [];
+  let used = est(cfg.sys), reserve = 500;
+  const picks = [];
+  for (let i = msgs.length - 1; i >= 0; i--){
+    if (msgs[i].error) continue;
+    const t = est(msgs[i].content);
+    if (used + t + reserve > budget()) break;
+    used += t; picks.unshift(msgs[i]);
+  }
+  while (picks.length && picks[0].role === 'assistant') picks.shift();
+  return {list: out.concat(picks), used, total: msgs.length, sent: picks.length};
+}
+function ctxMeter(){
+  const b = buildMessages();
+  const cap = Math.round(budget());
+  $('#ctxtext').textContent =
+    `上下文 ≈${(b.used/1000).toFixed(1)}k / ${Math.round(cap/1000)}k`
+    + (b.sent < b.total ? `（发送最近${b.sent}/${b.total}条）` : '');
+  $('#ctxfill').style.width = Math.min(100, b.used / cap * 100) + '%';
+}
+
+/* ================= 附件 ================= */
+let pendingFiles = [];
+$('#filebtn').onclick = () => $('#fileinput').click();
+function renderPending(){
+  const old = $('#_chips'); if (old) old.remove();
+  if (!pendingFiles.length) return;
+  const chips = document.createElement('div');
+  chips.className = 'chips'; chips.id = '_chips';
+  chips.style.padding = '0 12px 4px';
+  pendingFiles.forEach(p => { const s = document.createElement('span');
+    s.className = 'chip'; s.textContent = (p.img ? '🖼 ' : '📄 ') + p.name;
+    s.onclick = () => { pendingFiles = pendingFiles.filter(x => x !== p); renderPending(); };
+    chips.appendChild(s); });
+  $('#view-chat').insertBefore(chips, $('#composer'));
+}
+$('#fileinput').onchange = async e => {
+  const files = [...e.target.files]; e.target.value = '';
+  for (const f of files){
+    if (f.size > 200 * 1024 && !f.type.startsWith('image/')){
+      log('WARN', 'file', `文件过大已跳过: ${f.name} (${Math.round(f.size/1024)}KB)`);
+      continue;
+    }
+    try{
+      if (f.type.startsWith('image/')){
+        const url = await new Promise((ok, no) => {
+          const r = new FileReader(); r.onload = () => ok(r.result);
+          r.onerror = no; r.readAsDataURL(f);
+        });
+        pendingFiles.push({name: f.name, img: url});
+      } else {
+        const text = await f.text();
+        pendingFiles.push({name: f.name, text: text.slice(0, 200 * 1024)});
+      }
+    }catch(err){ log('ERROR', 'file', `读取失败 ${f.name}: ${err}`); }
+  }
+  renderPending();
+};
+
+/* ================= 发送（流式） ================= */
+async function send(){
+  if (busy){ ctrl && ctrl.abort(); return; }
+  const el = $('#input');
+  let text = el.value.trim();
+  const pending = pendingFiles;
+  if (!text && !pending.length) return;
+  if (!cfg.key){ alert('请先在「设置」里填 API Key'); return; }
+  text = text.slice(0, cfg.maxin);
+  el.value = ''; el.style.height = 'auto';
+
+  let content = text, files = pending;
+  if (pending.length){
+    const texts = pending.filter(p => p.text);
+    if (texts.length)
+      content += (content ? '\n\n' : '') + texts.map(p =>
+        `【附件 ${p.name}】\n${p.text}`).join('\n\n');
+    const imgs = pending.filter(p => p.img);
+    if (imgs.length)
+      content += (content ? '\n' : '') +
+        `（附图片 ${imgs.length} 张：${imgs.map(i=>i.name).join('、')}，仅本地预览，文本模型不接收图片）`;
+  }
+  pushMsg({role:'user', content, files});
+  pendingFiles = []; renderPending();
+  const built = buildMessages();          // 先定窗口（此时还没有占位消息）
+  const t0 = Date.now();
+  const msg = {role:'assistant', content:'', reasoning:''};
+  pushMsg(msg);                            // 占位：流式期间 msgs 尾部
+  busy = true; setSend(true);
+  const typing = document.createElement('div');
+  typing.className = 'typing'; typing.textContent = '正在思考…';
+  $('#msgs').appendChild(typing); $('#msgs').scrollTop = 1e9;
+  ctrl = new AbortController();
+  try{
+    const res = await fetch(cfg.base.replace(/\/+$/,'') + '/chat/completions', {
+      method:'POST', signal: ctrl.signal,
+      headers:{'Content-Type':'application/json',
+               'Authorization':'Bearer ' + cfg.key},
+      body: JSON.stringify({model: cfg.model, messages: built.list,
+        temperature: cfg.temp, stream: true,
+        stream_options:{include_usage: true}})
+    });
+    if (!res.ok){
+      const t = await res.text();
+      throw new Error(`HTTP ${res.status}: ${t.slice(0, 200)}`);
+    }
+    typing.remove();
+    const reader = res.body.getReader(), dec = new TextDecoder();
+    let buf = '', usage = null;
+    while (true){
+      const {done, value} = await reader.read();
+      if (done) break;
+      buf += dec.decode(value, {stream:true});
+      const lines = buf.split('\n'); buf = lines.pop();
+      for (const raw of lines){
+        const line = raw.trim();
+        if (!line.startsWith('data:')) continue;
+        const piece = line.slice(5).trim();
+        if (piece === '[DONE]') continue;
+        let o; try{ o = JSON.parse(piece); }catch(e){ continue; }
+        if (o.usage) usage = o.usage;
+        const d = (o.choices && o.choices[0] && o.choices[0].delta) || {};
+        if (d.reasoning_content){ msg.reasoning += d.reasoning_content;
+          pushLive(msg); }
+        if (d.content){ msg.content += d.content; pushLive(msg); }
+      }
+    }
+    msg.usage = usage;
+    if (!msg.content && !msg.reasoning)
+      throw new Error('响应为空');
+    msgs[msgs.length-1] = msg; store.set('msgs', msgs); renderMsgs();
+    log('INFO', 'chat',
+      `发送 ${built.sent} 条，` +
+      `↑${usage ? usage.prompt_tokens : '?'} ↓${usage ? usage.completion_tokens : '?'}，` +
+      `${((Date.now()-t0)/1000).toFixed(1)}s`);
+  }catch(err){
+    typing.remove();
+    const m = err && err.name === 'AbortError';
+    if (m){ msg.content += '\n（已停止）'; msgs[msgs.length-1] = msg; }
+    else {
+      if (msgs.length && msgs[msgs.length-1] === msg) msgs.pop();  // 撤掉空占位
+      pushMsg({role:'assistant', content:'请求失败：' + (err.message || err),
+        error:true});
+      log('ERROR', 'chat', err.message || err);
+    }
+    store.set('msgs', msgs); renderMsgs();
+  }finally{
+    busy = false; setSend(false); ctrl = null; ctxMeter();
+  }
+}
+function pushLive(msg){
+  const box = $('#msgs');
+  if (!box.querySelector('.live')){
+    box.appendChild(bubbleEl({role:'assistant', content:'', live:true}));
+  }
+  const last = box.lastElementChild;
+  const body = last.querySelector('span') || last;
+  let think = last.querySelector('details.think .body');
+  if (msg.reasoning){
+    if (!think){ const d = document.createElement('details');
+      d.className='think'; d.innerHTML='<summary>思考中…</summary>';
+      const b = document.createElement('div'); b.className='body';
+      d.appendChild(b); last.insertBefore(d, body); think = b; }
+    think.textContent = msg.reasoning;
+  }
+  body.textContent = msg.content || '';
+  box.scrollTop = 1e9;
+}
+function setSend(stopped){
+  const b = $('#send');
+  b.classList.toggle('stop', busy); b.textContent = busy ? '■' : '➤';
+}
+$('#send').onclick = send;
+$('#input').addEventListener('keydown', e => {
+  if (e.key === 'Enter' && !e.shiftKey && window.innerWidth > 640) send();
+});
+$('#input').addEventListener('input', e => {
+  e.target.style.height = 'auto';
+  e.target.style.height = Math.min(e.target.scrollHeight, innerHeight*0.33) + 'px';
+});
+$('#regen').onclick = () => {
+  if (busy || !msgs.length) return;
+  while (msgs.length && msgs[msgs.length-1].role === 'assistant') msgs.pop();
+  if (!msgs.length) return;
+  const last = msgs.pop();     // 把最后的 user 拿回来重发
+  store.set('msgs', msgs);
+  $('#input').value = last.content; renderMsgs(); send();
+};
+$('#clearchat').onclick = () => {
+  if (confirm('清空全部对话？')){ msgs = []; store.set('msgs', msgs); renderMsgs(); }
+};
+
+/* ================= 余额 / 连接测试 ================= */
+async function balance(){
+  const el = $('#hbal'); el.textContent = '余额 查询中…';
+  try{
+    const r = await fetch(cfg.base.replace(/\/+$/,'') + '/user/balance',
+      {headers:{Authorization:'Bearer ' + cfg.key}});
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    const b = (j.balance_infos && j.balance_infos[0]) || {};
+    el.textContent = b.total_balance != null
+      ? `余额 ${b.total_balance} ${b.currency || ''}` : '余额 ？';
+    log('INFO', 'balance', JSON.stringify(j).slice(0, 200));
+  }catch(e){
+    el.textContent = '余额 不支持';
+    log('WARN', 'balance', '该端点不提供余额接口或失败: ' + e.message);
+  }
+}
+$('#refbal').onclick = balance;
+$('#testconn').onclick = async () => {
+  applyCfg();
+  try{
+    const r = await fetch(cfg.base.replace(/\/+$/,'') + '/models',
+      {headers:{Authorization:'Bearer ' + cfg.key}});
+    const j = await r.json();
+    const n = (j.data || []).length;
+    log('INFO', 'conn', `连接成功，${n} 个模型可用`);
+    alert(`连接成功：${n} 个模型`); balance();
+  }catch(e){ log('ERROR', 'conn', e.message); alert('连接失败：' + e.message); }
+};
+
+/* ================= 设置 ================= */
+function ratioHint(){
+  $('#ratioval').textContent = cfg.ratio + '%';
+  $('#budgethint').textContent =
+    `当前历史预算 ≈ ${Math.round(budget()/1000)}k token` +
+    `（窗口 ${Math.round(cfg.win/1000)}k × ${cfg.ratio}%）`;
+}
+function applyCfg(){
+  cfg.base = $('#c_base').value.trim() || DEF.base;
+  cfg.key = $('#c_key').value.trim();
+  cfg.model = $('#c_model').value;
+  cfg.sys = $('#c_sys').value;
+  cfg.win = +$('#c_win').value;
+  cfg.ratio = +$('#c_ratio').value;
+  cfg.temp = +$('#c_temp').value;
+  cfg.maxin = +$('#c_maxin').value || DEF.maxin;
+  $('#hmodel').textContent = cfg.model;
+  ratioHint(); ctxMeter();
+}
+function loadCfgUI(){
+  $('#c_base').value = cfg.base; $('#c_key').value = cfg.key;
+  $('#c_model').value = cfg.model; $('#c_sys').value = cfg.sys;
+  $('#c_win').value = String(cfg.win); $('#c_ratio').value = cfg.ratio;
+  $('#c_temp').value = cfg.temp; $('#c_maxin').value = cfg.maxin;
+  $('#tempval').textContent = cfg.temp;
+  $('#hmodel').textContent = cfg.model; ratioHint(); ctxMeter();
+}
+$('#c_ratio').oninput = e => { $('#ratioval').textContent = e.target.value + '%';
+  $('#budgethint').textContent =
+    `当前历史预算 ≈ ${Math.round(cfg.win*e.target.value/100/1000)}k token`; };
+$('#c_temp').oninput = e => $('#tempval').textContent = e.target.value;
+$('#savecfg').onclick = () => { applyCfg(); store.set('cfg', cfg);
+  log('INFO','cfg','设置已保存'); alert('已保存'); };
+
+/* ================= 日志 ================= */
+function renderLogs(){
+  const box = $('#logs'); if (!box) return;
+  box.innerHTML = '';
+  if (!logs.length) box.innerHTML = '<div class="empty">暂无日志</div>';
+  logs.forEach(l => {
+    const d = document.createElement('div');
+    d.className = 'logline ' + l.level;
+    d.innerHTML = `<span class="t">${fmtT(l.t)}</span>` +
+      `<span class="lv">${l.level}</span><span class="tag">${l.tag}</span>` +
+      l.text.replace(/&/g,'&amp;').replace(/</g,'&lt;');
+    box.appendChild(d);
+  });
+}
+$('#copylogs').onclick = () => {
+  const txt = logs.map(l =>
+    `${new Date(l.t).toLocaleString()} [${l.level}] ${l.tag} ${l.text}`).join('\n');
+  navigator.clipboard && navigator.clipboard.writeText(txt);
+  log('INFO', 'logs', '已复制 ' + logs.length + ' 条');
+};
+const clearLogs = () => { if (confirm('清空日志？')){ logs = [];
+  store.set('logs', logs); renderLogs(); } };
+$('#clearlogs').onclick = clearLogs; $('#clearlogs2').onclick = clearLogs;
+
+/* ================= 启动 ================= */
+loadCfgUI(); renderMsgs(); ctxMeter();
+if (cfg.key) balance();
+log('INFO', 'app', 'DS 口袋启动，模型 ' + cfg.model);
+</script>
+</body>
+</html>

@@ -1,0 +1,17 @@
+{
+  "api_base": "https://api.deepseek.com",
+  "model": "deepseek-chat",
+  "api_key": "",
+  "prompt_file": "prompt.txt",
+  "admins": [],
+  "ws_host": "127.0.0.1",
+  "ws_port": 8080,
+  "db_path": "states.db",
+  "history_path": "history.db",
+  "history_rounds": 24,
+  "history_tokens": 9000,
+  "max_context_tokens": 20000,
+  "summary_max_chars": 3000,
+  "group_at_only": true,
+  "max_input_chars": 1500
+}
