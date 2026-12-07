@@ -138,7 +138,12 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
         <button class="btn" id="refbal">查询余额</button>
       </div>
       <div class="row"><label>系统提示词（可空）</label>
-        <textarea id="c_sys" rows="3" placeholder="你是一个…"></div>
+        <textarea id="c_sys" rows="3" placeholder="你是一个…"></textarea>
+        <div class="btnline" style="margin-top:6px">
+          <button class="btn" id="imptxt">导入 txt 到系统提示词</button>
+        </div>
+        <input type="file" id="txtinput" accept=".txt,.md,text/plain" hidden>
+      </div>
 
       <h3>上下文缓冲</h3>
       <div class="row"><label>模型上下文窗口（token）</label>
@@ -163,7 +168,7 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
         <button class="btn danger" id="clearchat">清空对话</button>
         <button class="btn danger" id="clearlogs">清空日志</button>
       </div>
-      <div class="hint">设置保存在浏览器本地（localStorage）。</div>
+      <div class="hint">版本 <span id="ver"></span> · 设置保存在浏览器本地（localStorage）。</div>
       <div style="height:20px"></div>
       <button class="btn primary" id="savecfg" style="width:100%">保存设置</button>
     </div>
@@ -199,6 +204,7 @@ const DEF = {
   base: 'https://api.deepseek.com', key: '', model: 'deepseek-chat',
   sys: '', win: 65536, ratio: 60, temp: 1.0, maxin: 8000
 };
+const APP_VERSION = '1.0.0';               // 与 GitHub 上的比对，壳据此热更新
 let cfg = Object.assign({}, DEF, store.get('cfg', {}));
 let msgs = store.get('msgs', []);        // {role, content, reasoning?, files?}
 let logs = store.get('logs', []);
@@ -549,8 +555,24 @@ const clearLogs = () => { if (confirm('清空日志？')){ logs = [];
   store.set('logs', logs); renderLogs(); } };
 $('#clearlogs').onclick = clearLogs; $('#clearlogs2').onclick = clearLogs;
 
+/* ================= 导入 txt 作为系统提示词 ================= */
+$('#imptxt').onclick = () => $('#txtinput').click();
+$('#txtinput').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  if (f.size > 500 * 1024){ alert('文件过大（>500KB），请精简'); return; }
+  try{
+    const text = await f.text();
+    $('#c_sys').value = text.trim();
+    applyCfg(); store.set('cfg', cfg);
+    log('INFO', 'import', `已导入 ${f.name}（${text.length} 字）作为系统提示词`);
+    alert(`已导入 ${f.name} 作为系统提示词（${text.length} 字）`);
+  }catch(err){ log('ERROR', 'import', String(err)); }
+};
+
 /* ================= 启动 ================= */
 loadCfgUI(); renderMsgs(); ctxMeter();
+$('#ver').textContent = 'v' + APP_VERSION;
 if (cfg.key) balance();
 log('INFO', 'app', 'DS 口袋启动，模型 ' + cfg.model);
 </script>
