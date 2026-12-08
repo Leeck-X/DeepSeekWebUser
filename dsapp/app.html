@@ -198,7 +198,13 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
         <div class="hint">global 跨对话长期 / scene 仅当前对话（开新对话自动换新）；
         数值可带每小时衰减与失效，按当前时间现算。</div>
         <div class="btnline">
+          <button class="btn" id="nbview">查看笔记本</button>
           <button class="btn danger" id="nbclear">清空笔记本</button>
+        </div>
+        <div class="row" id="nbpanel" style="display:none">
+          <div class="hint" id="nbtext" style="white-space:pre-wrap;background:var(--bg3);
+            border-radius:8px;padding:8px 10px;font-size:12px;color:var(--text);
+            max-height:40vh;overflow-y:auto"></div>
         </div>
       </div>
 
@@ -264,7 +270,7 @@ const DEF = {
   updurl: 'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/app.html',
   prov: 'deepseek', lan: ''
 };
-const APP_VERSION = '1.5.0';               // 与 GitHub 上的比对，壳据此热更新
+const APP_VERSION = '1.5.1';               // 与 GitHub 上的比对，壳据此热更新
 const BRIDGE = !!(window.DS && typeof window.DS.checkUpdate === 'function');
 let cfg = Object.assign({}, DEF, store.get('cfg', {}));
 let msgs = store.get('msgs', []);        // {role, content, reasoning?, files?}
@@ -560,6 +566,41 @@ function nbHint(){
   const el = $('#nbcount');
   if (el) el.textContent = `当前 ${nbCount()} 条记录（global ${Object.keys(NB.global).length} + scene ${Object.keys(NB.scenes[NB.conv]||{}).length}）`;
 }
+function nbDetail(){                      // 人读明细：现算值 + 参数 + 更新时间
+  const now = Date.now();
+  const out = [];
+  const dump = (label, tbl) => {
+    const keys = Object.keys(tbl);
+    out.push(label + (keys.length ? '' : '：（空）'));
+    for (const k of keys){
+      const r = tbl[k], v = nbRead(r, now);
+      const h = ((now - r.ts) / 3600e3).toFixed(1);
+      const ps = [];
+      if (r.min != null) ps.push(`下限 ${r.min}`);
+      if (r.max != null) ps.push(`上限 ${r.max}`);
+      if (r.decay) ps.push(`衰减 ${r.decay}/时`);
+      if (r.expire) ps.push(`失效 ${r.expire}时`);
+      if (r.note) ps.push(`备注 ${r.note}`);
+      out.push(`- ${k} = ${v === null ? '（已失效）'
+        : (typeof v === 'number' ? Math.round(v * 100) / 100 : v)}`
+        + (ps.length ? `（${ps.join('，')}）` : '') + ` · ${h}h 前更新`);
+    }
+  };
+  dump('global（跨对话长期）', NB.global);
+  dump('scene（仅当前对话）', NB.scenes[NB.conv] || {});
+  return out.join('\n');
+}
+$('#nbview').onclick = () => {
+  const p = $('#nbpanel');
+  if (p.style.display === 'none'){
+    $('#nbtext').textContent = nbDetail();
+    p.style.display = '';
+    $('#nbview').textContent = '刷新';
+  } else {
+    p.style.display = 'none';
+    $('#nbview').textContent = '查看笔记本';
+  }
+};
 
 /* ================= 发送（流式 + 笔记本工具循环） ================= */
 let curTyping = null;
