@@ -55,6 +55,15 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0}
 .chip{font-size:11px;color:var(--brand2);background:var(--bg3);
   border:1px solid var(--line);border-radius:999px;padding:2px 8px}
+.pitem{display:flex;align-items:center;gap:8px;background:var(--bg3);
+  border-radius:8px;padding:8px 10px;margin-bottom:6px}
+.pitem .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;
+  white-space:nowrap;font-size:13px}
+.pitem .nm b{color:var(--brand2);margin-right:4px}
+.pitem .meta{font-size:10px;color:var(--muted)}
+.pitem button{font-size:11px;color:var(--muted);padding:4px 6px}
+.pitem button.go{color:var(--ok)}
+.pitem button.del{color:var(--err)}
 #composer{display:flex;gap:8px;align-items:flex-end;padding:8px 10px 10px;
   background:var(--bg2);border-top:1px solid var(--line)}
 #input{flex:1;resize:none;max-height:33vh;min-height:40px;padding:9px 12px}
@@ -148,13 +157,26 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
         <button class="btn" id="testconn">测试连接</button>
         <button class="btn" id="refbal">查询余额</button>
       </div>
-      <div class="row"><label>系统提示词（可空）</label>
-        <textarea id="c_sys" rows="3" placeholder="你是一个…"></textarea>
-        <div class="btnline" style="margin-top:6px">
-          <button class="btn" id="imptxt">导入 txt 到系统提示词</button>
-        </div>
-        <input type="file" id="txtinput" accept=".txt,.md,text/plain" hidden>
+      <h3>角色预设（可存多套，应用即开新对话）</h3>
+      <div id="plist"></div>
+      <div class="btnline">
+        <button class="btn" id="pnew">新建预设</button>
+        <button class="btn" id="pimp">导入 txt 到新预设</button>
+        <input type="file" id="pfile" accept=".txt,.md,text/plain" hidden>
       </div>
+      <div class="row" id="peditor" style="display:none">
+        <label>预设名称</label>
+        <input id="pname" placeholder="例如 温柔学姐">
+        <label style="display:block;margin:8px 0 4px">内容（角色设定，≤500KB）</label>
+        <textarea id="pcontent" rows="6" placeholder="设定正文…"></textarea>
+        <div class="btnline" style="margin-top:6px">
+          <button class="btn primary" id="psave">保存预设</button>
+          <button class="btn" id="pcancel">取消</button>
+        </div>
+      </div>
+      <div class="row"><label>当前系统提示词（可手改）</label>
+        <textarea id="c_sys" rows="3" placeholder="你是一个…"></textarea>
+        <div class="hint">「应用」预设会自动覆盖它并开启新对话。</div></div>
 
       <h3>更新（页面 + APK 双检查）</h3>
       <div class="row"><label>当前版本</label>
@@ -231,7 +253,7 @@ const DEF = {
   updurl: 'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/app.html',
   prov: 'deepseek', lan: ''
 };
-const APP_VERSION = '1.3.0';               // 与 GitHub 上的比对，壳据此热更新
+const APP_VERSION = '1.4.0';               // 与 GitHub 上的比对，壳据此热更新
 const BRIDGE = !!(window.DS && typeof window.DS.checkUpdate === 'function');
 let cfg = Object.assign({}, DEF, store.get('cfg', {}));
 let msgs = store.get('msgs', []);        // {role, content, reasoning?, files?}
@@ -696,23 +718,94 @@ const clearLogs = () => { if (confirm('清空日志？')){ logs = [];
   store.set('logs', logs); renderLogs(); } };
 $('#clearlogs').onclick = clearLogs; $('#clearlogs2').onclick = clearLogs;
 
-/* ================= 导入 txt 作为系统提示词 ================= */
-$('#imptxt').onclick = () => $('#txtinput').click();
-$('#txtinput').onchange = async e => {
+/* ================= 角色预设 ================= */
+let presets = store.get('presets', []);
+let editId = null;
+
+function switchTab(v){
+  document.querySelector(`nav button[data-v="${v}"]`).click();
+}
+function renderPresets(){
+  const box = $('#plist'); box.innerHTML = '';
+  if (!presets.length){
+    box.innerHTML = '<div class="hint">还没有预设：点「新建预设」直接写，'
+      + '或「导入 txt 到新预设」把角色文件变成预设。</div>';
+    return;
+  }
+  presets.forEach((p, i) => {
+    const d = document.createElement('div'); d.className = 'pitem';
+    const nm = document.createElement('div'); nm.className = 'nm';
+    nm.innerHTML = `<b>${i + 1}：</b>${p.name}`;
+    const meta = document.createElement('span'); meta.className = 'meta';
+    meta.textContent = p.content.length + ' 字';
+    const go = document.createElement('button'); go.className = 'go';
+    go.textContent = '应用'; go.onclick = () => applyPreset(p);
+    const ed = document.createElement('button');
+    ed.textContent = '编辑'; ed.onclick = () => openEditor(p.id, p.name, p.content);
+    const del = document.createElement('button'); del.className = 'del';
+    del.textContent = '删除';
+    del.onclick = async () => {
+      if (!confirm(`删除预设「${p.name}」？`)) return;
+      if (!confirm(`二次确认：删除后不可恢复，确定删除「${p.name}」？`)) return;
+      presets = presets.filter(x => x.id !== p.id);
+      store.set('presets', presets);
+      renderPresets();
+      log('INFO', 'preset', `已删除预设「${p.name}」`);
+    };
+    d.append(nm, meta, go, ed, del);
+    box.appendChild(d);
+  });
+}
+function openEditor(id, name, content){
+  editId = id;
+  $('#pname').value = name || '';
+  $('#pcontent').value = content || '';
+  $('#peditor').style.display = '';
+  $('#pname').focus();
+}
+function closeEditor(){ $('#peditor').style.display = 'none'; editId = null; }
+function applyPreset(p){
+  if (busy){ alert('正在生成，稍候再切换预设'); return; }
+  cfg.sys = p.content;
+  store.set('cfg', cfg);
+  $('#c_sys').value = p.content;
+  msgs = []; store.set('msgs', msgs);           // 应用即自动开新对话
+  renderMsgs(); ctxMeter();
+  switchTab('chat');
+  log('INFO', 'preset', `应用预设「${p.name}」（${p.content.length} 字），开启新对话`);
+}
+$('#pnew').onclick = () => openEditor(null, '', '');
+$('#pimp').onclick = () => $('#pfile').click();
+$('#pfile').onchange = async e => {             // 导入 txt 融合到新建
   const f = e.target.files[0]; e.target.value = '';
   if (!f) return;
   if (f.size > 500 * 1024){ alert('文件过大（>500KB），请精简'); return; }
   try{
     const text = await f.text();
-    $('#c_sys').value = text.trim();
-    applyCfg(); store.set('cfg', cfg);
-    log('INFO', 'import', `已导入 ${f.name}（${text.length} 字）作为系统提示词`);
-    alert(`已导入 ${f.name} 作为系统提示词（${text.length} 字）`);
-  }catch(err){ log('ERROR', 'import', String(err)); }
+    openEditor(null, f.name.replace(/\.[^.]+$/, ''), text.trim());
+    log('INFO', 'preset', `已读取 ${f.name}（${text.length} 字），请确认保存`);
+  }catch(err){ log('ERROR', 'preset', String(err)); }
 };
+$('#psave').onclick = () => {
+  const name = $('#pname').value.trim() || '未命名';
+  const content = $('#pcontent').value.trim();
+  if (!content){ alert('内容为空'); return; }
+  if (content.length > 500 * 1024){ alert('内容超 500KB'); return; }
+  if (editId != null){
+    const p = presets.find(x => x.id === editId);
+    if (p){ p.name = name; p.content = content; }
+    log('INFO', 'preset', `预设「${name}」已更新`);
+  } else {
+    presets.push({id: Date.now(), name, content});
+    log('INFO', 'preset', `新建预设「${name}」（${content.length} 字）`);
+  }
+  store.set('presets', presets);
+  closeEditor(); renderPresets();
+};
+$('#pcancel').onclick = closeEditor;
 
 /* ================= 启动 ================= */
-loadCfgUI(); renderMsgs(); ctxMeter();
+loadCfgUI(); renderMsgs(); ctxMeter(); renderPresets();
 renderVerLine(BRIDGE ? window.DS.apkVersion() : null);
 (async () => {                 // 启动时也看一眼 APK 新版（页面热更由壳处理）
   if (!cfg.autoupd) return;
