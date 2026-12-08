@@ -52,6 +52,7 @@ details.think{margin-bottom:6px;font-size:12px;color:var(--muted);
   border:1px dashed var(--line);border-radius:8px;padding:4px 8px}
 details.think summary{cursor:pointer;color:var(--brand2)}
 details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-top:4px}
+.bubble img.thumb{max-width:62%;border-radius:8px;display:block;margin:4px 0}
 .chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0}
 .chip{font-size:11px;color:var(--brand2);background:var(--bg3);
   border:1px solid var(--line);border-radius:999px;padding:2px 8px}
@@ -221,6 +222,11 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
       <div class="hint" id="budgethint"></div>
 
       <h3>发送参数</h3>
+      <div class="row"><label><input type="checkbox" id="c_img" style="width:auto;vertical-align:-2px">
+        图片直接发给模型（需视觉模型）</label>
+        <div class="hint">DeepSeek 官方是纯文本模型，开了会报错；
+        用自定义供应商接视觉模型（OpenAI 兼容的 image_url 格式）时才有效。
+        发送前自动压到 1024px。</div></div>
       <div class="row"><label>温度 <b id="tempval">1.0</b></label>
         <input id="c_temp" type="range" min="0" max="2" step="0.1" value="1"></div>
       <div class="row"><label>单条输入字符上限</label>
@@ -266,11 +272,11 @@ const store = {
 const DEF = {
   base: 'https://api.deepseek.com', key: '', model: 'deepseek-chat',
   sys: '', win: 65536, ratio: 60, temp: 1.0, maxin: 8000,
-  autoupd: true, notebook: true,
+  autoupd: true, notebook: true, imgsend: false,
   updurl: 'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/app.html',
   prov: 'deepseek', lan: ''
 };
-const APP_VERSION = '1.5.1';               // 与 GitHub 上的比对，壳据此热更新
+const APP_VERSION = '1.6.0';               // 与 GitHub 上的比对，壳据此热更新
 const BRIDGE = !!(window.DS && typeof window.DS.checkUpdate === 'function');
 let cfg = Object.assign({}, DEF, store.get('cfg', {}));
 let msgs = store.get('msgs', []);        // {role, content, reasoning?, files?}
@@ -312,6 +318,11 @@ function bubbleEl(m, idx){
       c.appendChild(s);
     });
     d.appendChild(c);
+    m.files.filter(f => f.img).forEach(f => {
+      const g = document.createElement('img');
+      g.className = 'thumb'; g.src = f.img; g.alt = f.name;
+      d.appendChild(g);
+    });
   }
   if (m.reasoning){
     const t = document.createElement('details'); t.className = 'think';
@@ -370,6 +381,22 @@ function ctxMeter(){
 
 /* ================= 附件 ================= */
 let pendingFiles = [];
+function shrink(dataUrl, maxSide = 1024){     // 压图：省流量也省 localStorage
+  return new Promise(ok => {
+    const im = new Image();
+    im.onload = () => {
+      const s = Math.min(1, maxSide / Math.max(im.width, im.height));
+      if (s >= 1){ ok(dataUrl); return; }
+      const c = document.createElement('canvas');
+      c.width = Math.round(im.width * s);
+      c.height = Math.round(im.height * s);
+      c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+      ok(c.toDataURL('image/jpeg', 0.85));
+    };
+    im.onerror = () => ok(dataUrl);
+    im.src = dataUrl;
+  });
+}
 $('#filebtn').onclick = () => $('#fileinput').click();
 function renderPending(){
   const old = $('#_chips'); if (old) old.remove();
@@ -396,7 +423,7 @@ $('#fileinput').onchange = async e => {
           const r = new FileReader(); r.onload = () => ok(r.result);
           r.onerror = no; r.readAsDataURL(f);
         });
-        pendingFiles.push({name: f.name, img: url});
+        pendingFiles.push({name: f.name, img: await shrink(url)});
       } else {
         const text = await f.text();
         pendingFiles.push({name: f.name, text: text.slice(0, 200 * 1024)});
@@ -615,15 +642,15 @@ async function send(){
   el.value = ''; el.style.height = 'auto';
 
   let content = text, files = pending;
+  const imgs = pending.filter(p => p.img);
   if (pending.length){
     const texts = pending.filter(p => p.text);
     if (texts.length)
       content += (content ? '\n\n' : '') + texts.map(p =>
         `【附件 ${p.name}】\n${p.text}`).join('\n\n');
-    const imgs = pending.filter(p => p.img);
-    if (imgs.length)
+    if (imgs.length && !cfg.imgsend)
       content += (content ? '\n' : '') +
-        `（附图片 ${imgs.length} 张：${imgs.map(i=>i.name).join('、')}，仅本地预览，文本模型不接收图片）`;
+        `（附图片 ${imgs.length} 张：${imgs.map(i=>i.name).join('、')}，仅本地预览；要发给模型请在设置里打开"图片直接发给模型"且用视觉模型）`;
   }
   pushMsg({role:'user', content, files});
   pendingFiles = []; renderPending();
@@ -637,8 +664,19 @@ async function send(){
   curTyping = typing;
   $('#msgs').appendChild(typing); $('#msgs').scrollTop = 1e9;
   ctrl = new AbortController();
+  let imgsSent = false;
   try{
     let hist = built.list.slice();         // 本次请求的消息序列（工具循环中增长）
+    if (cfg.imgsend && imgs.length){       // 视觉格式：image_url 部件（仅当前轮）
+      imgsSent = true;
+      const last = hist[hist.length - 1];
+      if (last && last.role === 'user'){
+        const parts = [{type: 'text', text: last.content}];
+        imgs.slice(0, 4).forEach(p => parts.push(
+          {type: 'image_url', image_url: {url: p.img}}));
+        hist[hist.length - 1] = {role: 'user', content: parts};
+      }
+    }
     let usage = null, nbCalls = 0;
     for (let iter = 0; iter < 8; iter++){
       const r = await streamOnce(hist, cfg.notebook !== false);
@@ -675,7 +713,11 @@ async function send(){
     if (m){ msg.content += '\n（已停止）'; msgs[msgs.length-1] = msg; }
     else {
       if (msgs.length && msgs[msgs.length-1] === msg) msgs.pop();  // 撤掉空占位
-      pushMsg({role:'assistant', content:'请求失败：' + (err.message || err),
+      let hint = '';
+      if (imgsSent) hint = '\n（开了"图片直接发给模型"但请求失败：'
+        + '多半是当前模型不支持图片，关掉该开关或换视觉模型）';
+      pushMsg({role:'assistant',
+        content:'请求失败：' + (err.message || err) + hint,
         error:true});
       log('ERROR', 'chat', err.message || err);
     }
@@ -851,6 +893,7 @@ function applyCfg(){
   cfg.autoupd = $('#c_autoupd').checked;
   cfg.updurl = $('#c_updurl').value.trim() || DEF.updurl;
   cfg.notebook = $('#c_nb').checked;
+  cfg.imgsend = $('#c_img').checked;
   $('#hmodel').textContent = cfg.model;
   ratioHint(); ctxMeter();
 }
@@ -875,6 +918,7 @@ function loadCfgUI(){
   $('#c_autoupd').checked = cfg.autoupd !== false;
   $('#c_updurl').value = cfg.updurl;
   $('#c_nb').checked = cfg.notebook !== false;
+  $('#c_img').checked = cfg.imgsend === true;
   $('#tempval').textContent = cfg.temp;
   $('#hmodel').textContent = cfg.model; ratioHint(); ctxMeter();
 }
