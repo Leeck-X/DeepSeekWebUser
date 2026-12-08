@@ -34,8 +34,8 @@ nav{display:flex;background:var(--bg2);border-top:1px solid var(--line);
 nav button{flex:1;padding:10px 0 12px;color:var(--muted);font-size:12px}
 nav button.on{color:var(--brand2)}
 nav button .ico{display:block;font-size:20px;line-height:1.2}
-.view{display:none;height:100%}
-.view.on{display:flex;flex-direction:column}
+.view{display:none}
+.view.on{display:flex;flex-direction:column;flex:1;min-height:0}
 /* ---------- 聊天 ---------- */
 #msgs{flex:1;overflow-y:auto;padding:12px;display:flex;flex-direction:column;gap:10px}
 .bubble{max-width:86%;padding:9px 12px;border-radius:var(--radius);
@@ -156,13 +156,16 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
         <input type="file" id="txtinput" accept=".txt,.md,text/plain" hidden>
       </div>
 
-      <h3>更新（APK 壳热更新）</h3>
+      <h3>更新（页面 + APK 双检查）</h3>
+      <div class="row"><label>当前版本</label>
+        <div class="hint" id="verline">页面 v?</div></div>
       <div class="row"><label><input type="checkbox" id="c_autoupd" style="width:auto;vertical-align:-2px">
-        启动时自动检查更新</label></div>
+        启动时自动检查更新（页面热更 + APK 新版提醒）</label></div>
       <div class="row"><label>更新源（app.html 的 raw 直链）</label>
         <input id="c_updurl" placeholder="https://raw.githubusercontent.com/…/app.html"></div>
       <div class="btnline">
         <button class="btn primary" id="updnow">立即检查更新</button>
+        <button class="btn" id="dlapk" style="display:none">下载新 APK</button>
         <span id="updres" style="font-size:12px;color:var(--muted);align-self:center"></span>
       </div>
 
@@ -189,7 +192,7 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
         <button class="btn danger" id="clearchat">清空对话</button>
         <button class="btn danger" id="clearlogs">清空日志</button>
       </div>
-      <div class="hint">版本 <span id="ver"></span> · 设置保存在浏览器本地（localStorage）。</div>
+      <div class="hint">设置保存在浏览器本地（localStorage）。</div>
       <div style="height:20px"></div>
       <button class="btn primary" id="savecfg" style="width:100%">保存设置</button>
     </div>
@@ -205,13 +208,13 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
       <div id="logs"></div>
     </div>
   </section>
-</div>
 
-<nav>
-  <button class="on" data-v="chat"><span class="ico">💬</span>聊天</button>
-  <button data-v="settings"><span class="ico">⚙️</span>设置</button>
-  <button data-v="logs"><span class="ico">📋</span>日志</button>
-</nav>
+  <nav>
+    <button class="on" data-v="chat"><span class="ico">💬</span>聊天</button>
+    <button data-v="settings"><span class="ico">⚙️</span>设置</button>
+    <button data-v="logs"><span class="ico">📋</span>日志</button>
+  </nav>
+</div>
 
 <script>
 'use strict';
@@ -228,7 +231,7 @@ const DEF = {
   updurl: 'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/app.html',
   prov: 'deepseek', lan: ''
 };
-const APP_VERSION = '1.2.0';               // 与 GitHub 上的比对，壳据此热更新
+const APP_VERSION = '1.3.0';               // 与 GitHub 上的比对，壳据此热更新
 const BRIDGE = !!(window.DS && typeof window.DS.checkUpdate === 'function');
 let cfg = Object.assign({}, DEF, store.get('cfg', {}));
 let msgs = store.get('msgs', []);        // {role, content, reasoning?, files?}
@@ -614,30 +617,59 @@ $('#savecfg').onclick = () => { applyCfg(); store.set('cfg', cfg);
     {auto: cfg.autoupd !== false, url: cfg.updurl})); }catch(e){}
   log('INFO','cfg','设置已保存'); alert('已保存'); };
 
-/* ================= 更新 ================= */
+/* ================= 更新（页面 + APK 双检查） ================= */
+const APK_URL = 'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/DSPocket.apk';
+const VER_URL = 'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/version.json';
+
+function renderVerLine(apkV){
+  $('#verline').textContent = '页面 v' + APP_VERSION +
+    (apkV ? ` · APK v${apkV}` : '') +
+    (BRIDGE ? '' : '（浏览器模式）');
+}
+
+async function checkVersions(){
+  /* 返回 {html, apk, cur_apk, apk_url}；网页自动检查也复用 */
+  if (BRIDGE) return JSON.parse(window.DS.checkVersions());
+  try{
+    const j = await (await fetch(VER_URL)).json();
+    return {html: j.html, apk: j.apk, cur_apk: null,
+            apk_url: j.apk_url || APK_URL};
+  }catch(e){ return null; }
+}
+
+async function offerApk(v){
+  const btn = $('#dlapk');
+  if (v && v.apk && v.cur_apk != null && v.apk !== v.cur_apk){
+    btn.style.display = '';
+    btn.onclick = () => {
+      const u = v.apk_url || APK_URL;
+      if (BRIDGE) try{ window.DS.openUrl(u); }catch(e){ location.href = u; }
+      else window.open(u, '_blank');
+    };
+  } else btn.style.display = 'none';
+}
+
 $('#updnow').onclick = async () => {
   applyCfg(); store.set('cfg', cfg);
-  const url = cfg.updurl, res = $('#updres');
-  res.textContent = '检查中…';
-  if (BRIDGE){
-    try{
-      const r = JSON.parse(window.DS.checkUpdate(url));
-      if (r.has){
-        const ok = window.DS.applyUpdate(url) === 'ok';
-        res.textContent = ok ? `已更新到 v${r.remote}，即将重载` : '更新失败（看日志）';
-        if (ok) setTimeout(() => location.reload(), 900);
-      } else res.textContent = `已是最新（本地 v${r.current} = 远端 v${r.remote}）`;
-    }catch(e){ res.textContent = '检查失败：' + e; }
-    return;
-  }
-  try{                                     // 浏览器模式：只报告差异
-    const t = await (await fetch(url)).text();
-    const m = t.match(/APP_VERSION\s*=\s*'([^']+)'/);
-    const rv = m ? m[1] : '?';
-    res.textContent = rv === APP_VERSION
-      ? `已是最新（v${APP_VERSION}）`
-      : `远端 v${rv} ≠ 本地 v${APP_VERSION}；浏览器模式请手动打开新文件`;
-  }catch(e){ res.textContent = '检查失败：' + e.message; }
+  const res = $('#updres'); res.textContent = '检查中…';
+  const v = await checkVersions();
+  if (!v){ res.textContent = '检查失败（网络或 version.json）'; return; }
+  const out = [];
+  if (v.html && v.html !== APP_VERSION){
+    const url = cfg.updurl;
+    if (BRIDGE){
+      const ok = window.DS.applyUpdate(url) === 'ok';
+      out.push(ok ? `页面已更新到 v${v.html}，即将重载` : '页面更新失败');
+      if (ok) setTimeout(() => location.reload(), 900);
+    } else out.push(`远端页面 v${v.html} ≠ 本地 v${APP_VERSION}；浏览器模式请打开新文件`);
+  } else out.push(`页面 v${APP_VERSION} 已是最新`);
+  out.push(v.apk == null ? 'APK 版本未知'
+    : (v.cur_apk == null ? `远端 APK v${v.apk}`
+       : (v.apk === v.cur_apk ? `APK v${v.cur_apk} 已是最新`
+                               : `APK 有新版本 v${v.apk}`)));
+  res.textContent = out.join('；');
+  offerApk(v);
+  log('INFO', 'update', out.join('；'));
 };
 
 /* ================= 日志 ================= */
@@ -681,7 +713,11 @@ $('#txtinput').onchange = async e => {
 
 /* ================= 启动 ================= */
 loadCfgUI(); renderMsgs(); ctxMeter();
-$('#ver').textContent = 'v' + APP_VERSION;
+renderVerLine(BRIDGE ? window.DS.apkVersion() : null);
+(async () => {                 // 启动时也看一眼 APK 新版（页面热更由壳处理）
+  if (!cfg.autoupd) return;
+  try{ const v = await checkVersions(); if (v) offerApk(v); }catch(e){}
+})();
 if (cfg.key) balance();
 log('INFO', 'app', 'DS 口袋启动，模型 ' + cfg.model);
 </script>
