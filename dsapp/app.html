@@ -124,15 +124,21 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
   <section class="view" id="view-settings">
     <div class="panel">
       <h3>API</h3>
-      <div class="row"><label>API 地址（OpenAI 兼容）</label>
+      <div class="row"><label>供应商</label>
+        <select id="c_prov">
+          <option value="deepseek">DeepSeek 官方</option>
+          <option value="custom">自定义（OpenAI 兼容）</option>
+        </select></div>
+      <div class="row"><label>API 地址</label>
         <input id="c_base" placeholder="https://api.deepseek.com"></div>
       <div class="row"><label>API Key</label>
-        <input id="c_key" type="password" placeholder="sk-…"
-          autocomplete="off"></div>
-      <div class="row"><label>模型</label>
+        <input id="c_key" type="password" placeholder="sk-…" autocomplete="off"></div>
+      <div class="row"><label>模型
+        <button class="btn" id="fetchmodels" style="padding:2px 10px;font-size:11px;float:right">获取模型列表</button></label>
         <select id="c_model">
           <option>deepseek-chat</option><option>deepseek-reasoner</option>
-        </select></div>
+        </select>
+        <input id="c_model_custom" placeholder="手填模型名（获取失败/自建模型时）" style="margin-top:6px"></div>
       <div class="btnline">
         <button class="btn" id="testconn">测试连接</button>
         <button class="btn" id="refbal">查询余额</button>
@@ -143,6 +149,16 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
           <button class="btn" id="imptxt">导入 txt 到系统提示词</button>
         </div>
         <input type="file" id="txtinput" accept=".txt,.md,text/plain" hidden>
+      </div>
+
+      <h3>更新（APK 壳热更新）</h3>
+      <div class="row"><label><input type="checkbox" id="c_autoupd" style="width:auto;vertical-align:-2px">
+        启动时自动检查更新</label></div>
+      <div class="row"><label>更新源（app.html 的 raw 直链）</label>
+        <input id="c_updurl" placeholder="https://raw.githubusercontent.com/…/app.html"></div>
+      <div class="btnline">
+        <button class="btn primary" id="updnow">立即检查更新</button>
+        <span id="updres" style="font-size:12px;color:var(--muted);align-self:center"></span>
       </div>
 
       <h3>上下文缓冲</h3>
@@ -202,9 +218,12 @@ const store = {
 };
 const DEF = {
   base: 'https://api.deepseek.com', key: '', model: 'deepseek-chat',
-  sys: '', win: 65536, ratio: 60, temp: 1.0, maxin: 8000
+  sys: '', win: 65536, ratio: 60, temp: 1.0, maxin: 8000,
+  autoupd: true,
+  updurl: 'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/app.html'
 };
-const APP_VERSION = '1.0.0';               // 与 GitHub 上的比对，壳据此热更新
+const APP_VERSION = '1.1.0';               // 与 GitHub 上的比对，壳据此热更新
+const BRIDGE = !!(window.DS && typeof window.DS.checkUpdate === 'function');
 let cfg = Object.assign({}, DEF, store.get('cfg', {}));
 let msgs = store.get('msgs', []);        // {role, content, reasoning?, files?}
 let logs = store.get('logs', []);
@@ -505,31 +524,94 @@ function ratioHint(){
     `（窗口 ${Math.round(cfg.win/1000)}k × ${cfg.ratio}%）`;
 }
 function applyCfg(){
+  const custom = $('#c_model_custom').value.trim();
   cfg.base = $('#c_base').value.trim() || DEF.base;
   cfg.key = $('#c_key').value.trim();
-  cfg.model = $('#c_model').value;
+  cfg.model = custom || $('#c_model').value || 'deepseek-chat';
   cfg.sys = $('#c_sys').value;
   cfg.win = +$('#c_win').value;
   cfg.ratio = +$('#c_ratio').value;
   cfg.temp = +$('#c_temp').value;
   cfg.maxin = +$('#c_maxin').value || DEF.maxin;
+  cfg.autoupd = $('#c_autoupd').checked;
+  cfg.updurl = $('#c_updurl').value.trim() || DEF.updurl;
   $('#hmodel').textContent = cfg.model;
   ratioHint(); ctxMeter();
 }
 function loadCfgUI(){
   $('#c_base').value = cfg.base; $('#c_key').value = cfg.key;
-  $('#c_model').value = cfg.model; $('#c_sys').value = cfg.sys;
+  const sel = $('#c_model');
+  if (cfg.model && ![...sel.options].some(o => o.value === cfg.model)){
+    const o = document.createElement('option');
+    o.value = o.textContent = cfg.model; sel.appendChild(o);
+  }
+  sel.value = cfg.model;
+  $('#c_prov').value = /deepseek\.com/.test(cfg.base) ? 'deepseek' : 'custom';
+  $('#c_sys').value = cfg.sys;
   $('#c_win').value = String(cfg.win); $('#c_ratio').value = cfg.ratio;
   $('#c_temp').value = cfg.temp; $('#c_maxin').value = cfg.maxin;
+  $('#c_autoupd').checked = cfg.autoupd !== false;
+  $('#c_updurl').value = cfg.updurl;
   $('#tempval').textContent = cfg.temp;
   $('#hmodel').textContent = cfg.model; ratioHint(); ctxMeter();
 }
+$('#c_prov').onchange = e => {
+  if (e.target.value === 'deepseek') $('#c_base').value = 'https://api.deepseek.com';
+};
+$('#fetchmodels').onclick = async () => {
+  const base = $('#c_base').value.trim().replace(/\/+$/, '');
+  const key = $('#c_key').value.trim();
+  if (!key){ alert('先填 API Key'); return; }
+  try{
+    const r = await fetch(base + '/models',
+      {headers:{Authorization:'Bearer ' + key}});
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    const ids = (j.data || []).map(x => x.id);
+    if (!ids.length) throw new Error('列表为空');
+    const sel = $('#c_model'); sel.innerHTML = '';
+    ids.forEach(id => { const o = document.createElement('option');
+      o.value = o.textContent = id; sel.appendChild(o); });
+    log('INFO', 'models', '获取到 ' + ids.length + ' 个模型');
+  }catch(e){
+    alert('获取失败：' + e.message + '，可在下方手填模型名');
+    log('ERROR', 'models', String(e.message));
+  }
+};
 $('#c_ratio').oninput = e => { $('#ratioval').textContent = e.target.value + '%';
   $('#budgethint').textContent =
     `当前历史预算 ≈ ${Math.round(cfg.win*e.target.value/100/1000)}k token`; };
 $('#c_temp').oninput = e => $('#tempval').textContent = e.target.value;
 $('#savecfg').onclick = () => { applyCfg(); store.set('cfg', cfg);
+  if (BRIDGE) try{ window.DS.setPrefs(JSON.stringify(
+    {auto: cfg.autoupd !== false, url: cfg.updurl})); }catch(e){}
   log('INFO','cfg','设置已保存'); alert('已保存'); };
+
+/* ================= 更新 ================= */
+$('#updnow').onclick = async () => {
+  applyCfg(); store.set('cfg', cfg);
+  const url = cfg.updurl, res = $('#updres');
+  res.textContent = '检查中…';
+  if (BRIDGE){
+    try{
+      const r = JSON.parse(window.DS.checkUpdate(url));
+      if (r.has){
+        const ok = window.DS.applyUpdate(url) === 'ok';
+        res.textContent = ok ? `已更新到 v${r.remote}，即将重载` : '更新失败（看日志）';
+        if (ok) setTimeout(() => location.reload(), 900);
+      } else res.textContent = `已是最新（本地 v${r.current} = 远端 v${r.remote}）`;
+    }catch(e){ res.textContent = '检查失败：' + e; }
+    return;
+  }
+  try{                                     // 浏览器模式：只报告差异
+    const t = await (await fetch(url)).text();
+    const m = t.match(/APP_VERSION\s*=\s*'([^']+)'/);
+    const rv = m ? m[1] : '?';
+    res.textContent = rv === APP_VERSION
+      ? `已是最新（v${APP_VERSION}）`
+      : `远端 v${rv} ≠ 本地 v${APP_VERSION}；浏览器模式请手动打开新文件`;
+  }catch(e){ res.textContent = '检查失败：' + e.message; }
+};
 
 /* ================= 日志 ================= */
 function renderLogs(){
