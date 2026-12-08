@@ -191,6 +191,17 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
         <span id="updres" style="font-size:12px;color:var(--muted);align-self:center"></span>
       </div>
 
+      <h3>状态笔记本</h3>
+      <div class="row"><label><input type="checkbox" id="c_nb" style="width:auto;vertical-align:-2px">
+        启用状态笔记本（AI 用工具自主记账）</label>
+        <div class="hint" id="nbcount"></div>
+        <div class="hint">global 跨对话长期 / scene 仅当前对话（开新对话自动换新）；
+        数值可带每小时衰减与失效，按当前时间现算。</div>
+        <div class="btnline">
+          <button class="btn danger" id="nbclear">清空笔记本</button>
+        </div>
+      </div>
+
       <h3>上下文缓冲</h3>
       <div class="row"><label>模型上下文窗口（token）</label>
         <select id="c_win">
@@ -249,11 +260,11 @@ const store = {
 const DEF = {
   base: 'https://api.deepseek.com', key: '', model: 'deepseek-chat',
   sys: '', win: 65536, ratio: 60, temp: 1.0, maxin: 8000,
-  autoupd: true,
+  autoupd: true, notebook: true,
   updurl: 'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/app.html',
   prov: 'deepseek', lan: ''
 };
-const APP_VERSION = '1.4.0';               // 与 GitHub 上的比对，壳据此热更新
+const APP_VERSION = '1.5.0';               // 与 GitHub 上的比对，壳据此热更新
 const BRIDGE = !!(window.DS && typeof window.DS.checkUpdate === 'function');
 let cfg = Object.assign({}, DEF, store.get('cfg', {}));
 let msgs = store.get('msgs', []);        // {role, content, reasoning?, files?}
@@ -306,7 +317,8 @@ function bubbleEl(m, idx){
   body.textContent = m.content || ''; d.appendChild(body);
   if (m.usage) { const meta = document.createElement('span');
     meta.className = 'meta'; meta.textContent =
-    `↑${m.usage.prompt_tokens} ↓${m.usage.completion_tokens} tok`;
+    `↑${m.usage.prompt_tokens} ↓${m.usage.completion_tokens} tok`
+    + (m.nb ? ` · 笔记本×${m.nb}` : '');
     d.appendChild(meta); }
   d.onclick = () => { if (m.role === 'user' && m.content &&
       !confirm('复制这条消息？')) return;
@@ -326,8 +338,11 @@ function pushMsg(m){ msgs.push(m);
 /* ================= 上下文窗口 ================= */
 function budget(){ return cfg.win * (cfg.ratio / 100); }
 function buildMessages(){
-  const out = cfg.sys ? [{role:'system', content: cfg.sys}] : [];
-  let used = est(cfg.sys), reserve = 500;
+  const sys = cfg.sys ? [{role:'system', content: cfg.sys}] : [];
+  if (cfg.notebook !== false)                 // 笔记本：机制说明 + 现算快照
+    sys.push({role:'system', content: NB_PROMPT + nbSnapshot()});
+  let used = est(cfg.sys) + (cfg.notebook !== false
+      ? est(NB_PROMPT + nbSnapshot()) : 0), reserve = 500;
   const picks = [];
   for (let i = msgs.length - 1; i >= 0; i--){
     if (msgs[i].error) continue;
@@ -336,7 +351,7 @@ function buildMessages(){
     used += t; picks.unshift(msgs[i]);
   }
   while (picks.length && picks[0].role === 'assistant') picks.shift();
-  return {list: out.concat(picks), used, total: msgs.length, sent: picks.length};
+  return {list: sys.concat(picks), used, total: msgs.length, sent: picks.length};
 }
 function ctxMeter(){
   const b = buildMessages();
@@ -385,7 +400,169 @@ $('#fileinput').onchange = async e => {
   renderPending();
 };
 
-/* ================= 发送（流式） ================= */
+/* ================= 状态笔记本（单人适配版） ================= */
+/* 数据结构（localStorage 'nb'）：{conv: 场景id, global: {key: 记录}, scenes: {场景id: {key: 记录}}}
+   记录：{v: 数值或文本, min, max, decay, expire, note, ts(毫秒)}
+   衰减/失效按当前时间现算，离线也能按上次更新时间推断。 */
+let NB = store.get('nb', {conv: null, global: {}, scenes: {}});
+if (!NB.conv){ NB.conv = 's' + Date.now(); store.set('nb', NB); }
+
+function newConv(){                        // 开新对话：旧 scene 自然作废
+  NB.conv = 's' + Date.now();
+  store.set('nb', NB);
+  nbHint();
+}
+function nbSave(){ store.set('nb', NB); nbHint(); }
+function nbScope(scope){
+  if (scope === 'global') return NB.global;
+  return NB.scenes[NB.conv] || (NB.scenes[NB.conv] = {});
+}
+function nbRead(rec, now){                 // 现算值：null=已失效
+  if (!rec) return null;
+  if (typeof rec.v !== 'number') return rec.v;
+  if (rec.expire && now - rec.ts > rec.expire * 3600e3) return null;
+  let v = rec.v;
+  if (rec.decay) v -= rec.decay * (now - rec.ts) / 3600e3;
+  if (rec.min != null) v = Math.max(rec.min, v);
+  if (rec.max != null) v = Math.min(rec.max, v);
+  return v;
+}
+function nbPut(scope, key, v, extra){
+  const tbl = nbScope(scope);
+  tbl[key] = Object.assign({v, ts: Date.now()}, extra || {});
+  nbSave();
+}
+function nbSnapshot(){
+  const now = Date.now();
+  const line = (k, r) => {
+    const v = nbRead(r, now);
+    if (v === null) return null;
+    const bits = [];
+    if (typeof v === 'number'){
+      bits.push(String(Math.round(v * 100) / 100));
+      if (r.decay) bits.push(`每小时衰减${r.decay}`);
+      if (r.expire) bits.push(`${r.expire}h后失效`);
+    }
+    if (r.note) bits.push(`备注：${r.note}`);
+    return `- ${k} = ${typeof v === 'number' ? bits[0] : v}`
+      + (bits.length > (typeof v === 'number' ? 1 : 0) ? `（${bits.slice(typeof v === 'number'?1:0).join('，')}）` : '');
+  };
+  const sec = (name, tbl) => {
+    const rows = Object.entries(tbl).map(([k, r]) => line(k, r)).filter(Boolean);
+    return rows.length ? `${name}：\n${rows.join('\n')}` : null;
+  };
+  const g = sec('global', NB.global), s = sec('scene', nbScope('scene'));
+  return [g, s].filter(Boolean).join('\n') || '（笔记本当前是空的，还没有任何记录）';
+}
+const NB_PROMPT = `## 状态笔记本
+这是一个纯工具：记什么、怎么记、何时使用，全部由你自行处理与规划，本说明只陈述机制。
+
+工具：set_state（写/覆盖一条，键名随意；不存在即新建，存在即覆盖，时间参数同一调用里带上）、adjust_state（数值增减）、get_state（查单条现算值）、list_states（翻看整个范围）、clear_state（删除）。
+
+范围（scope）只有两种（单人使用，无按人区分）：
+- global：跨对话长期生效（例如用药效果）
+- scene：仅当前这场对话（例如肢体姿势），开新对话自动换新、旧的作废
+
+时间参数全部可选、无默认值，不设即永久保留：
+- decay_per_hour：数值每小时衰减多少
+- expire_hours：多少小时后自动失效
+
+衰减/失效由系统按当前时间现算（离线也能按上次更新时间推断）：你写入的是基准值，随时间推演由系统负责，不需要你手动改数值。
+
+当前笔记本内容：
+`;
+const TOOLS = [
+  {"type":"function","function":{"name":"set_state",
+    "description":"写/覆盖一条状态（键名随意，不存在即新建，存在即覆盖）。",
+    "parameters":{"type":"object","properties":{
+      "scope":{"type":"string","enum":["global","scene"]},
+      "key":{"type":"string"},
+      "value":{"description":"数值或描述文本"},
+      "min":{"type":"number"},"max":{"type":"number"},
+      "decay_per_hour":{"type":"number"},
+      "expire_hours":{"type":"number"},
+      "note":{"type":"string","description":"备注（可选）"}},
+      "required":["scope","key","value"]}}},
+  {"type":"function","function":{"name":"adjust_state",
+    "description":"对已有数值状态增减 delta，返回新值。",
+    "parameters":{"type":"object","properties":{
+      "scope":{"type":"string","enum":["global","scene"]},
+      "key":{"type":"string"},
+      "delta":{"type":"number"}},
+      "required":["scope","key","delta"]}}},
+  {"type":"function","function":{"name":"get_state",
+    "description":"查一条状态的现算值。",
+    "parameters":{"type":"object","properties":{
+      "scope":{"type":"string","enum":["global","scene"]},
+      "key":{"type":"string"}},
+      "required":["scope","key"]}}},
+  {"type":"function","function":{"name":"list_states",
+    "description":"列出某个范围当前所有状态及现算值。",
+    "parameters":{"type":"object","properties":{
+      "scope":{"type":"string","enum":["global","scene"]}},
+      "required":["scope"]}}},
+  {"type":"function","function":{"name":"clear_state",
+    "description":"删除一条状态。",
+    "parameters":{"type":"object","properties":{
+      "scope":{"type":"string","enum":["global","scene"]},
+      "key":{"type":"string"}},
+      "required":["scope","key"]}}}
+];
+function nbRun(name, a){
+  const now = Date.now();
+  const tbl = nbScope(a.scope);
+  if (name === 'set_state'){
+    nbPut(a.scope, a.key, a.value, {min: a.min, max: a.max,
+      decay: a.decay_per_hour, expire: a.expire_hours, note: a.note});
+    log('INFO', 'nb', `set ${a.scope}/${a.key} = ${String(a.value).slice(0, 40)}`);
+    return {ok: true, key: a.key};
+  }
+  if (name === 'adjust_state'){
+    const r = tbl[a.key];
+    const cur = nbRead(r, now);
+    if (cur === null || typeof cur !== 'number')
+      return {error: `${a.key} 不是数值状态`};
+    const nv = Math.min(a.max ?? r.max ?? 1e9, Math.max(a.min ?? r.min ?? -1e9, cur + a.delta));
+    nbPut(a.scope, a.key, nv, {min: r.min, max: r.max, decay: r.decay,
+      expire: r.expire, note: r.note});
+    log('INFO', 'nb', `adjust ${a.scope}/${a.key} ${cur} → ${nv}`);
+    return {ok: true, value: nv};
+  }
+  if (name === 'get_state'){
+    const r = tbl[a.key];
+    return {key: a.key, value: r ? nbRead(r, now) : null};
+  }
+  if (name === 'list_states'){
+    const out = {};
+    for (const [k, r] of Object.entries(tbl)){
+      const v = nbRead(r, now);
+      if (v !== null) out[k] = v;
+    }
+    return {scope: a.scope, states: out};
+  }
+  if (name === 'clear_state'){
+    delete tbl[a.key]; nbSave();
+    log('INFO', 'nb', `clear ${a.scope}/${a.key}`);
+    return {ok: true};
+  }
+  return {error: '未知工具 ' + name};
+}
+function nbCount(){
+  const now = Date.now();
+  let n = 0;
+  for (const r of Object.values(NB.global))
+    if (nbRead(r, now) !== null) n++;
+  const s = NB.scenes[NB.conv] || {};
+  for (const r of Object.values(s)) if (nbRead(r, now) !== null) n++;
+  return n;
+}
+function nbHint(){
+  const el = $('#nbcount');
+  if (el) el.textContent = `当前 ${nbCount()} 条记录（global ${Object.keys(NB.global).length} + scene ${Object.keys(NB.scenes[NB.conv]||{}).length}）`;
+}
+
+/* ================= 发送（流式 + 笔记本工具循环） ================= */
+let curTyping = null;
 async function send(){
   if (busy){ ctrl && ctrl.abort(); return; }
   const el = $('#input');
@@ -411,57 +588,48 @@ async function send(){
   pendingFiles = []; renderPending();
   const built = buildMessages();          // 先定窗口（此时还没有占位消息）
   const t0 = Date.now();
-  const msg = {role:'assistant', content:'', reasoning:''};
+  const msg = {role:'assistant', content:'', reasoning:'', nb: 0};
   pushMsg(msg);                            // 占位：流式期间 msgs 尾部
   busy = true; setSend(true);
   const typing = document.createElement('div');
   typing.className = 'typing'; typing.textContent = '正在思考…';
+  curTyping = typing;
   $('#msgs').appendChild(typing); $('#msgs').scrollTop = 1e9;
   ctrl = new AbortController();
   try{
-    const res = await fetch(cfg.base.replace(/\/+$/,'') + '/chat/completions', {
-      method:'POST', signal: ctrl.signal,
-      headers:{'Content-Type':'application/json',
-               'Authorization':'Bearer ' + cfg.key},
-      body: JSON.stringify({model: cfg.model, messages: built.list,
-        temperature: cfg.temp, stream: true,
-        stream_options:{include_usage: true}})
-    });
-    if (!res.ok){
-      const t = await res.text();
-      throw new Error(`HTTP ${res.status}: ${t.slice(0, 200)}`);
-    }
-    typing.remove();
-    const reader = res.body.getReader(), dec = new TextDecoder();
-    let buf = '', usage = null;
-    while (true){
-      const {done, value} = await reader.read();
-      if (done) break;
-      buf += dec.decode(value, {stream:true});
-      const lines = buf.split('\n'); buf = lines.pop();
-      for (const raw of lines){
-        const line = raw.trim();
-        if (!line.startsWith('data:')) continue;
-        const piece = line.slice(5).trim();
-        if (piece === '[DONE]') continue;
-        let o; try{ o = JSON.parse(piece); }catch(e){ continue; }
-        if (o.usage) usage = o.usage;
-        const d = (o.choices && o.choices[0] && o.choices[0].delta) || {};
-        if (d.reasoning_content){ msg.reasoning += d.reasoning_content;
-          pushLive(msg); }
-        if (d.content){ msg.content += d.content; pushLive(msg); }
+    let hist = built.list.slice();         // 本次请求的消息序列（工具循环中增长）
+    let usage = null, nbCalls = 0;
+    for (let iter = 0; iter < 8; iter++){
+      const r = await streamOnce(hist, cfg.notebook !== false);
+      usage = r.usage || usage;
+      if (r.toolCalls && r.toolCalls.length){
+        nbCalls += r.toolCalls.length;
+        hist.push({role:'assistant', content: r.content || '',
+                   tool_calls: r.toolCalls.map(tc => ({
+                     id: tc.id, type: 'function',
+                     function: {name: tc.name, arguments: tc.args}}))});
+        for (const tc of r.toolCalls){
+          let args = {};
+          try{ args = JSON.parse(tc.args || '{}'); }catch(e){}
+          const out = nbRun(tc.name, args);
+          hist.push({role:'tool', tool_call_id: tc.id,
+                     content: JSON.stringify(out)});
+        }
+        if (curTyping) curTyping.textContent = '正在使用笔记本记账…';
+        continue;
       }
+      msg.content = r.content; msg.reasoning = r.reasoning || '';
+      break;
     }
-    msg.usage = usage;
+    msg.usage = usage; msg.nb = nbCalls;
     if (!msg.content && !msg.reasoning)
       throw new Error('响应为空');
     msgs[msgs.length-1] = msg; store.set('msgs', msgs); renderMsgs();
     log('INFO', 'chat',
-      `发送 ${built.sent} 条，` +
+      `发送 ${built.sent} 条${nbCalls ? `，笔记本 ${nbCalls} 次` : ''}，` +
       `↑${usage ? usage.prompt_tokens : '?'} ↓${usage ? usage.completion_tokens : '?'}，` +
       `${((Date.now()-t0)/1000).toFixed(1)}s`);
   }catch(err){
-    typing.remove();
     const m = err && err.name === 'AbortError';
     if (m){ msg.content += '\n（已停止）'; msgs[msgs.length-1] = msg; }
     else {
@@ -472,11 +640,69 @@ async function send(){
     }
     store.set('msgs', msgs); renderMsgs();
   }finally{
+    if (curTyping){ curTyping.remove(); curTyping = null; }
     busy = false; setSend(false); ctrl = null; ctxMeter();
   }
 }
+async function streamOnce(hist, withTools){
+  const res = await fetch(cfg.base.replace(/\/+$/,'') + '/chat/completions', {
+    method:'POST', signal: ctrl.signal,
+    headers:{'Content-Type':'application/json',
+             'Authorization':'Bearer ' + cfg.key},
+    body: JSON.stringify({model: cfg.model, messages: hist,
+      temperature: cfg.temp, stream: true,
+      stream_options:{include_usage: true},
+      ...(withTools ? {tools: TOOLS} : {})})
+  });
+  if (!res.ok){
+    const t = await res.text();
+    throw new Error(`HTTP ${res.status}: ${t.slice(0, 200)}`);
+  }
+  const reader = res.body.getReader(), dec = new TextDecoder();
+  let buf = '', usage = null, finish = null;
+  const acc = {};                      // 工具调用累积 {index: {id,name,args}}
+  const live = {content: '', reasoning: ''};
+  while (true){
+    const {done, value} = await reader.read();
+    if (done) break;
+    buf += dec.decode(value, {stream:true});
+    const lines = buf.split('\n'); buf = lines.pop();
+    for (const raw of lines){
+      const line = raw.trim();
+      if (!line.startsWith('data:')) continue;
+      const piece = line.slice(5).trim();
+      if (piece === '[DONE]') continue;
+      let o; try{ o = JSON.parse(piece); }catch(e){ continue; }
+      if (o.usage) usage = o.usage;
+      const ch = o.choices && o.choices[0];
+      if (ch && ch.finish_reason) finish = ch.finish_reason;
+      const d = (ch && ch.delta) || {};
+      if (d.reasoning_content) live.reasoning += d.reasoning_content;
+      if (d.content) live.content += d.content;
+      if (live.content || live.reasoning){
+        const m2 = Object.assign({}, msgView, {content: live.content,
+          reasoning: live.reasoning});
+        pushLive(m2);
+      }
+      if (d.tool_calls) for (const tc of d.tool_calls){
+        const i = tc.index || 0;
+        acc[i] = acc[i] || {id: '', name: '', args: ''};
+        if (tc.id) acc[i].id = tc.id;
+        if (tc.function){
+          if (tc.function.name) acc[i].name = tc.function.name;
+          if (tc.function.arguments) acc[i].args += tc.function.arguments;
+        }
+      }
+    }
+  }
+  const toolCalls = Object.values(acc).filter(t => t.name);
+  return {content: live.content, reasoning: live.reasoning,
+          toolCalls, usage, finish};
+}
+var msgView = {role:'assistant'};      // pushLive 的显示载体
 function pushLive(msg){
   const box = $('#msgs');
+  if (curTyping){ curTyping.remove(); curTyping = null; }
   if (!box.querySelector('.live')){
     box.appendChild(bubbleEl({role:'assistant', content:'', live:true}));
   }
@@ -514,7 +740,15 @@ $('#regen').onclick = () => {
   $('#input').value = last.content; renderMsgs(); send();
 };
 $('#clearchat').onclick = () => {
-  if (confirm('清空全部对话？')){ msgs = []; store.set('msgs', msgs); renderMsgs(); }
+  if (confirm('清空全部对话？')){ msgs = []; store.set('msgs', msgs);
+    newConv(); renderMsgs(); ctxMeter(); }
+};
+$('#nbclear').onclick = () => {
+  if (!confirm('清空全部状态记录（global 与所有 scene）？')) return;
+  if (!confirm('二次确认：笔记本数据将全部删除，不可恢复。')) return;
+  NB = {conv: 's' + Date.now(), global: {}, scenes: {}};
+  store.set('nb', NB); nbHint();
+  log('WARN', 'nb', '笔记本已清空');
 };
 
 /* ================= 余额 / 连接测试 ================= */
@@ -575,6 +809,7 @@ function applyCfg(){
   cfg.maxin = +$('#c_maxin').value || DEF.maxin;
   cfg.autoupd = $('#c_autoupd').checked;
   cfg.updurl = $('#c_updurl').value.trim() || DEF.updurl;
+  cfg.notebook = $('#c_nb').checked;
   $('#hmodel').textContent = cfg.model;
   ratioHint(); ctxMeter();
 }
@@ -598,6 +833,7 @@ function loadCfgUI(){
   $('#c_temp').value = cfg.temp; $('#c_maxin').value = cfg.maxin;
   $('#c_autoupd').checked = cfg.autoupd !== false;
   $('#c_updurl').value = cfg.updurl;
+  $('#c_nb').checked = cfg.notebook !== false;
   $('#tempval').textContent = cfg.temp;
   $('#hmodel').textContent = cfg.model; ratioHint(); ctxMeter();
 }
@@ -770,6 +1006,7 @@ function applyPreset(p){
   store.set('cfg', cfg);
   $('#c_sys').value = p.content;
   msgs = []; store.set('msgs', msgs);           // 应用即自动开新对话
+  newConv();
   renderMsgs(); ctxMeter();
   switchTab('chat');
   log('INFO', 'preset', `应用预设「${p.name}」（${p.content.length} 字），开启新对话`);
@@ -805,7 +1042,7 @@ $('#psave').onclick = () => {
 $('#pcancel').onclick = closeEditor;
 
 /* ================= 启动 ================= */
-loadCfgUI(); renderMsgs(); ctxMeter(); renderPresets();
+loadCfgUI(); renderMsgs(); ctxMeter(); renderPresets(); nbHint();
 renderVerLine(BRIDGE ? window.DS.apkVersion() : null);
 (async () => {                 // 启动时也看一眼 APK 新版（页面热更由壳处理）
   if (!cfg.autoupd) return;
