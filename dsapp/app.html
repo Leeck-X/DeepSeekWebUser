@@ -152,6 +152,7 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
         <button class="btn" id="fetchmodels" style="padding:2px 10px;font-size:11px;float:right">获取模型列表</button></label>
         <select id="c_model">
           <option>deepseek-chat</option><option>deepseek-reasoner</option>
+          <option>deepseek-flash</option>
         </select>
         <input id="c_model_custom" placeholder="手填模型名（获取失败/自建模型时）" style="margin-top:6px"></div>
       <div class="btnline">
@@ -224,9 +225,8 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
       <h3>发送参数</h3>
       <div class="row"><label><input type="checkbox" id="c_img" style="width:auto;vertical-align:-2px">
         图片直接发给模型（需视觉模型）</label>
-        <div class="hint">DeepSeek 官方是纯文本模型，开了会报错；
-        用自定义供应商接视觉模型（OpenAI 兼容的 image_url 格式）时才有效。
-        发送前自动压到 1024px。</div></div>
+        <div class="hint">DeepSeek 官方的 deepseek-flash 支持识图（识照片/截图文字/图表）；
+        deepseek-chat/reasoner 是纯文本。发送前自动压到 1024px。</div></div>
       <div class="row"><label>温度 <b id="tempval">1.0</b></label>
         <input id="c_temp" type="range" min="0" max="2" step="0.1" value="1"></div>
       <div class="row"><label>单条输入字符上限</label>
@@ -276,7 +276,7 @@ const DEF = {
   updurl: 'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/app.html',
   prov: 'deepseek', lan: ''
 };
-const APP_VERSION = '1.6.0';               // 与 GitHub 上的比对，壳据此热更新
+const APP_VERSION = '1.6.1';               // 与 GitHub 上的比对，壳据此热更新
 const BRIDGE = !!(window.DS && typeof window.DS.checkUpdate === 'function');
 let cfg = Object.assign({}, DEF, store.get('cfg', {}));
 let msgs = store.get('msgs', []);        // {role, content, reasoning?, files?}
@@ -931,6 +931,12 @@ $('#c_prov').onchange = e => {
     $('#c_model_custom').value = 'deepseek-web';
   if (e.target.value === 'custom') $('#c_base').value = '';
 };
+/* 选了视觉类模型名时自动勾上图片开关 */
+const VISION_RE = /vision|vl|flash|4o|glm-?4v|qwen-?vl|ocr/i;
+$('#c_model').onchange = e => { if (VISION_RE.test(e.target.value))
+  $('#c_img').checked = true; };
+$('#c_model_custom').oninput = e => { if (VISION_RE.test(e.target.value))
+  $('#c_img').checked = true; };
 $('#fetchmodels').onclick = async () => {
   const base = $('#c_base').value.trim().replace(/\/+$/, '');
   const key = $('#c_key').value.trim();
