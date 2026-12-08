@@ -28,8 +28,13 @@ APK 是个 WebView 壳，**每次启动自动从 GitHub 拉取本目录最新的
 
 - **聊天**：流式输出（打字机效果）、思考过程折叠显示（deepseek-reasoner）、
   停止生成、重新生成、点击消息复制
-- **API 设置**：供应商选择（DeepSeek 官方 / 自定义 OpenAI 兼容地址）、
-  API Key、**模型列表自动获取**（一键拉 /models，失败可手填）
+- **局域网网关用法**：PC 上运行 bridge 的 server.py 时用
+  `set DS_WEB_HOST=0.0.0.0` 启动（Windows 防火墙放行 8788），
+  手机选供应商「局域网 PC 桥」、填 PC 的 IP（端口默认 8788，只填 IP 即可）、
+  Key 填网关的 `DS_WEB_KEY`（默认 `sk-webds`）；网关 v0.9.2 起支持跨域直连
+- **API 设置**：供应商选择（DeepSeek 官方 / **局域网 PC 桥**（DeepSeekWebUser 网关，
+  填 PC 局域网地址即可，自动拼 `http://<PC>:8788/v1`，模型 `deepseek-web`）/
+  自定义 OpenAI 兼容地址）、API Key、**模型列表自动获取**（一键拉 /models，失败可手填）
 - **文件上传**：文本类文件（txt/md/json/代码等 ≤200KB）内容直接并入消息发送；
   图片本地预览（文本模型不接收图片，发送时自动注明）
 - **导入 txt**：设置页一键导入 txt/md 文件（≤500KB）作为系统提示词，

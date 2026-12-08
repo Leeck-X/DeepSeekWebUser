@@ -40,7 +40,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import dslog
 
-VERSION = "0.9.1"
+VERSION = "0.9.2"
 HOST = os.environ.get("DS_WEB_HOST", "127.0.0.1")
 PORT = int(os.environ.get("DS_WEB_PORT", "8788"))
 API_KEY = os.environ.get("DS_WEB_KEY", "sk-webds")
@@ -980,9 +980,27 @@ class Handler(BaseHTTPRequestHandler):
             log(f"请求体不是合法 JSON（{len(raw)} 字节）")
             return {}
 
+    def _cors(self):
+        """局域网直连支持：允许浏览器/WebView 跨域调用（DS 口袋等前端 App）。"""
+        origin = self.headers.get("Origin")
+        self.send_header("Access-Control-Allow-Origin", origin or "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers",
+                         "Authorization, Content-Type, X-Bridge-Key")
+        if origin:
+            self.send_header("Vary", "Origin")
+
+    def do_OPTIONS(self):
+        """跨域预检（OPTIONS）一律放行。"""
+        self.send_response(204)
+        self._cors()
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def _json(self, status: int, payload: dict):
         data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
+        self._cors()
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -995,6 +1013,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _sse_start(self):
         self.send_response(200)
+        self._cors()
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache")
         self.send_header("Connection", "close")

@@ -127,8 +127,13 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
       <div class="row"><label>供应商</label>
         <select id="c_prov">
           <option value="deepseek">DeepSeek 官方</option>
+          <option value="lan">局域网 PC 桥（DeepSeekWebUser 网关）</option>
           <option value="custom">自定义（OpenAI 兼容）</option>
         </select></div>
+      <div class="row" id="lanrow"><label>PC 局域网地址（运行网关的电脑）</label>
+        <input id="c_lan" placeholder="例如 192.168.1.100:8788">
+        <div class="hint">PC 上以 DS_WEB_HOST=0.0.0.0 启动 server.py，
+          手机与其同一 Wi-Fi；模型用 deepseek-web，Key 是网关的 DS_WEB_KEY。</div></div>
       <div class="row"><label>API 地址</label>
         <input id="c_base" placeholder="https://api.deepseek.com"></div>
       <div class="row"><label>API Key</label>
@@ -220,9 +225,10 @@ const DEF = {
   base: 'https://api.deepseek.com', key: '', model: 'deepseek-chat',
   sys: '', win: 65536, ratio: 60, temp: 1.0, maxin: 8000,
   autoupd: true,
-  updurl: 'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/app.html'
+  updurl: 'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/app.html',
+  prov: 'deepseek', lan: ''
 };
-const APP_VERSION = '1.1.0';               // 与 GitHub 上的比对，壳据此热更新
+const APP_VERSION = '1.2.0';               // 与 GitHub 上的比对，壳据此热更新
 const BRIDGE = !!(window.DS && typeof window.DS.checkUpdate === 'function');
 let cfg = Object.assign({}, DEF, store.get('cfg', {}));
 let msgs = store.get('msgs', []);        // {role, content, reasoning?, files?}
@@ -525,9 +531,18 @@ function ratioHint(){
 }
 function applyCfg(){
   const custom = $('#c_model_custom').value.trim();
-  cfg.base = $('#c_base').value.trim() || DEF.base;
+  cfg.prov = $('#c_prov').value;
+  cfg.lan = $('#c_lan').value.trim();
+  if (cfg.prov === 'lan'){
+    let addr = cfg.lan.replace(/^https?:\/\//, '').replace(/\/+$/, '');
+    if (addr && !addr.includes(':')) addr += ':8788';      // 只填 IP 时补默认端口
+    cfg.base = addr ? 'http://' + addr + '/v1' : '';
+  } else {
+    cfg.base = $('#c_base').value.trim() || DEF.base;
+  }
   cfg.key = $('#c_key').value.trim();
-  cfg.model = custom || $('#c_model').value || 'deepseek-chat';
+  cfg.model = custom || $('#c_model').value
+              || (cfg.prov === 'lan' ? 'deepseek-web' : 'deepseek-chat');
   cfg.sys = $('#c_sys').value;
   cfg.win = +$('#c_win').value;
   cfg.ratio = +$('#c_ratio').value;
@@ -546,7 +561,13 @@ function loadCfgUI(){
     o.value = o.textContent = cfg.model; sel.appendChild(o);
   }
   sel.value = cfg.model;
-  $('#c_prov').value = /deepseek\.com/.test(cfg.base) ? 'deepseek' : 'custom';
+  $('#c_prov').value = cfg.prov ||
+      (/deepseek\.com/.test(cfg.base) ? 'deepseek'
+       : /:8788/.test(cfg.base) ? 'lan' : 'custom');
+  $('#c_lan').value = cfg.lan ||
+      (cfg.base.match(/https?:\/\/([^/]+)/) ? cfg.base.match(/https?:\/\/([^/]+)/)[1].replace(/\/v1$/, '') : '');
+  $('#c_lan').value = $('#c_lan').value.replace(/\/v1$/, '');
+  lanVis();
   $('#c_sys').value = cfg.sys;
   $('#c_win').value = String(cfg.win); $('#c_ratio').value = cfg.ratio;
   $('#c_temp').value = cfg.temp; $('#c_maxin').value = cfg.maxin;
@@ -555,8 +576,14 @@ function loadCfgUI(){
   $('#tempval').textContent = cfg.temp;
   $('#hmodel').textContent = cfg.model; ratioHint(); ctxMeter();
 }
+function lanVis(){ $('#lanrow').style.display =
+  $('#c_prov').value === 'lan' ? '' : 'none'; }
 $('#c_prov').onchange = e => {
+  lanVis();
   if (e.target.value === 'deepseek') $('#c_base').value = 'https://api.deepseek.com';
+  if (e.target.value === 'lan' && !$('#c_model_custom').value.trim())
+    $('#c_model_custom').value = 'deepseek-web';
+  if (e.target.value === 'custom') $('#c_base').value = '';
 };
 $('#fetchmodels').onclick = async () => {
   const base = $('#c_base').value.trim().replace(/\/+$/, '');

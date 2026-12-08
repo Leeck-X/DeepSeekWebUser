@@ -1,5 +1,12 @@
 # 更新日志
 
+## BetaV0.9.2
+
+主题：网关支持局域网浏览器/WebView 直连（手机端 DS 口袋等前端 App 直用）。
+
+### 新增
+- **CORS 跨域支持**：所有 /v1 响应（含 SSE 流）带 `Access-Control-Allow-Origin`（回显来源），`OPTIONS` 预检一律放行（允许 `Authorization / Content-Type / X-Bridge-Key` 头）。手机与 PC 同一局域网、PC 以 `DS_WEB_HOST=0.0.0.0` 启动网关后，浏览器类客户端可直连 `http://<PC IP>:8788/v1`。
+
 ## BetaV0.9.1
 
 主题：把 0.9 的「取消」补到最后一个死角（压缩期间），修掉双流收尾竞态，另加网页改版时的 DOM 兜底。
