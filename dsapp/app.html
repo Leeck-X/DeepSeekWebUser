@@ -108,8 +108,9 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
 .acts button{font-size:11px;color:var(--muted);background:var(--bg3);
   border:none;border-radius:6px;padding:2px 9px}
 .acts button:active{color:var(--brand2)}
-#micbtn.rec{color:var(--err);animation:micpulse 1.2s infinite}
-@keyframes micpulse{50%{opacity:.35}}
+#reclong{position:fixed;bottom:78px;left:50%;transform:translateX(-50%);
+  background:rgba(20,20,24,.82);color:#fff;padding:9px 18px;border-radius:12px;
+  font-size:13px;z-index:9;display:none;max-width:86vw}
 #qbar{display:flex;align-items:center;gap:8px;margin:0 12px 4px;padding:5px 10px;
   font-size:12px;color:var(--muted);background:var(--bg3);border-radius:8px}
 #qbar span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -131,13 +132,13 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
       <button id="regen" style="font-size:11px;color:var(--muted)">重新生成</button>
     </div>
     <div id="msgs"><div class="empty">还没有消息</div></div>
+    <div id="reclong">🎙 录音中…</div>
     <div id="qbar" style="display:none"><span id="qtext"></span>
       <button id="qcancel" style="font-size:11px;color:var(--muted);
         background:none;border:none;padding:2px 4px">✕</button></div>
     <div id="composer">
       <button id="filebtn" title="附件">📎</button>
-      <button id="micbtn" title="语音输入（DeepSeek ASR）">🎤</button>
-      <textarea id="input" placeholder="输入消息…" rows="1"></textarea>
+      <textarea id="input" placeholder="输入消息…（长按说话）" rows="1"></textarea>
       <button id="send">➤</button>
     </div>
     <input type="file" id="fileinput" multiple hidden>
@@ -290,7 +291,7 @@ const DEF = {
   updurl: 'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/app.html',
   prov: 'deepseek', lan: ''
 };
-const APP_VERSION = '1.8.0';               // 与 GitHub 上的比对，壳据此热更新
+const APP_VERSION = '1.9.0';               // 与 GitHub 上的比对，壳据此热更新
 const BRIDGE = !!(window.DS && typeof window.DS.checkUpdate === 'function');
 let cfg = Object.assign({}, DEF, store.get('cfg', {}));
 let msgs = store.get('msgs', []);        // {role, content, reasoning?, files?}
@@ -885,12 +886,18 @@ $('#nbclear').onclick = () => {
 };
 
 /* ================= 语音输入（DeepSeek 官方 ASR：POST /v1/tools/asr） ================= */
-/* 上限：单条 ≤120s、≤8MiB、16-bit PCM WAV / Ogg Opus、立体声只认左声道（官方文档）。
-   浏览器录到 webm/opus → 本地解码重采样成 16k 单声道 16-bit WAV 再上传。 */
+/* 长按输入框说话、松开结束（微信式）。上限：单条 ≤120s、≤8MiB、16-bit PCM WAV / Ogg Opus、
+   立体声只认左声道（官方文档）。浏览器录到 webm/opus → 本地解码重采样成 16k 单声道 WAV 上传。 */
 let rec = null, recChunks = [], recT0 = 0, recTimer = null, recStream = null;
+let lpTimer = null, lpActive = false;
 
-$('#micbtn').onclick = async () => {
-  if (rec){ stopRec(); return; }             // 录音中再点 = 结束并识别
+function recOverlay(secs){
+  const el = $('#reclong');
+  if (secs == null){ el.style.display = 'none'; return; }
+  el.style.display = '';
+  el.textContent = `🎙 录音中 ${secs}s — 松开结束（上限 120s）`;
+}
+async function startRecLP(){
   if (!cfg.key){ alert('先在「设置」里填 API Key（ASR 走官方接口）'); return; }
   try{
     recStream = await navigator.mediaDevices.getUserMedia({audio: true});
@@ -899,24 +906,38 @@ $('#micbtn').onclick = async () => {
     $('#asrfile').click();
     return;
   }
+  try{ window.getSelection && window.getSelection().removeAllRanges(); }catch(e){}
   recChunks = []; recT0 = Date.now();
   rec = new MediaRecorder(recStream);
   rec.ondataavailable = e => { if (e.data && e.data.size) recChunks.push(e.data); };
   rec.onstop = onRecStop;
   rec.start(500);
-  const b = $('#micbtn'); b.classList.add('rec'); b.textContent = '■';
+  recOverlay(0);
   recTimer = setInterval(() => {
-    if (Math.round((Date.now() - recT0) / 1000) >= 119) stopRec();  // 120s 上限自动停
+    const s = Math.round((Date.now() - recT0) / 1000);
+    recOverlay(s);
+    if (s >= 119) stopRec();                  // 120s 上限自动停
   }, 1000);
-  log('INFO', 'asr', '开始录音（再点 🎤/■ 结束）');
-};
+  log('INFO', 'asr', '长按录音开始');
+}
 function stopRec(){
   if (recTimer){ clearInterval(recTimer); recTimer = null; }
+  recOverlay(null);
   if (rec && rec.state !== 'inactive') rec.stop();
 }
+/* 长按判定 350ms（仅触摸；鼠标长按不触发，桌面打字不受影响） */
+$('#input').addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse') return;
+  lpTimer = setTimeout(() => { lpTimer = null; lpActive = true; startRecLP(); }, 350);
+});
+const lpEnd = () => {
+  if (lpTimer){ clearTimeout(lpTimer); lpTimer = null; }
+  if (lpActive){ lpActive = false; stopRec(); }
+};
+window.addEventListener('pointerup', lpEnd);
+window.addEventListener('pointercancel', lpEnd);
 async function onRecStop(){
   const r = rec; rec = null;
-  const b = $('#micbtn'); b.classList.remove('rec'); b.textContent = '🎤';
   if (recStream){ recStream.getTracks().forEach(t => t.stop()); recStream = null; }
   const blob = new Blob(recChunks, {type: r.mimeType || 'audio/webm'});
   recChunks = [];
