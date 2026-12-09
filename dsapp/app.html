@@ -104,6 +104,13 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
 .logline.WARN .lv{color:var(--warn)}
 .logline .tag{color:var(--brand2);margin-right:6px}
 .empty{color:var(--muted);text-align:center;padding:40px 0;font-size:13px}
+.acts{display:flex;gap:6px;margin-top:5px}
+.acts button{font-size:11px;color:var(--muted);background:var(--bg3);
+  border:none;border-radius:6px;padding:2px 9px}
+.acts button:active{color:var(--brand2)}
+#qbar{display:flex;align-items:center;gap:8px;margin:0 12px 4px;padding:5px 10px;
+  font-size:12px;color:var(--muted);background:var(--bg3);border-radius:8px}
+#qbar span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 </style>
 </head>
 <body>
@@ -122,6 +129,9 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
       <button id="regen" style="font-size:11px;color:var(--muted)">重新生成</button>
     </div>
     <div id="msgs"><div class="empty">还没有消息</div></div>
+    <div id="qbar" style="display:none"><span id="qtext"></span>
+      <button id="qcancel" style="font-size:11px;color:var(--muted);
+        background:none;border:none;padding:2px 4px">✕</button></div>
     <div id="composer">
       <button id="filebtn" title="附件">📎</button>
       <textarea id="input" placeholder="输入消息…" rows="1"></textarea>
@@ -276,7 +286,7 @@ const DEF = {
   updurl: 'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/app.html',
   prov: 'deepseek', lan: ''
 };
-const APP_VERSION = '1.6.1';               // 与 GitHub 上的比对，壳据此热更新
+const APP_VERSION = '1.7.0';               // 与 GitHub 上的比对，壳据此热更新
 const BRIDGE = !!(window.DS && typeof window.DS.checkUpdate === 'function');
 let cfg = Object.assign({}, DEF, store.get('cfg', {}));
 let msgs = store.get('msgs', []);        // {role, content, reasoning?, files?}
@@ -337,9 +347,17 @@ function bubbleEl(m, idx){
     `↑${m.usage.prompt_tokens} ↓${m.usage.completion_tokens} tok`
     + (m.nb ? ` · 笔记本×${m.nb}` : '');
     d.appendChild(meta); }
-  d.onclick = () => { if (m.role === 'user' && m.content &&
-      !confirm('复制这条消息？')) return;
-    if (m.role === 'user') navigator.clipboard && navigator.clipboard.writeText(m.content); };
+  if (m.content && !m.live){                 // 每条消息：复制 / 引用
+    const acts = document.createElement('div'); acts.className = 'acts';
+    const mk = (label, fn) => { const b = document.createElement('button');
+      b.textContent = label;
+      b.onclick = ev => { ev.stopPropagation(); fn(b); };
+      acts.appendChild(b); };
+    mk('复制', b => copyText(m.content, b));
+    mk('引用', b => { quote = m.content.slice(0, 300); renderQuote();
+      $('#input').focus(); });
+    d.appendChild(acts);
+  }
   return d;
 }
 function renderMsgs(){
@@ -351,6 +369,30 @@ function renderMsgs(){
 function pushMsg(m){ msgs.push(m);
   if (msgs.length > 100) msgs.splice(0, msgs.length - 100);
   store.set('msgs', msgs); renderMsgs(); }
+
+/* 复制（剪贴板 API + 兜底）与引用 */
+function fallbackCopy(t){
+  const ta = document.createElement('textarea'); ta.value = t;
+  ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  try{ document.execCommand('copy'); }catch(e){}
+  ta.remove();
+}
+function copyText(t, btn){
+  const done = () => { if (btn){ const o = btn.textContent;
+    btn.textContent = '已复制'; setTimeout(() => btn.textContent = o, 1200); } };
+  if (navigator.clipboard && navigator.clipboard.writeText)
+    navigator.clipboard.writeText(t).then(done, () => { fallbackCopy(t); done(); });
+  else { fallbackCopy(t); done(); }
+}
+let quote = null;                            // 引用内容（≤300 字）
+function renderQuote(){
+  const bar = $('#qbar');
+  if (!quote){ bar.style.display = 'none'; return; }
+  $('#qtext').textContent = '引用：' + quote.replace(/\s+/g, ' ');
+  bar.style.display = '';
+}
+$('#qcancel').onclick = () => { quote = null; renderQuote(); };
 
 /* ================= 上下文窗口 ================= */
 function budget(){ return cfg.win * (cfg.ratio / 100); }
@@ -639,6 +681,10 @@ async function send(){
   if (!text && !pending.length) return;
   if (!cfg.key){ alert('请先在「设置」里填 API Key'); return; }
   text = text.slice(0, cfg.maxin);
+  if (quote){                               // 引用并入本次输入
+    text = `【引用】${quote}\n\n` + text;
+    quote = null; renderQuote();
+  }
   el.value = ''; el.style.height = 'auto';
 
   let content = text, files = pending;
@@ -967,8 +1013,15 @@ $('#savecfg').onclick = () => { applyCfg(); store.set('cfg', cfg);
   log('INFO','cfg','设置已保存'); alert('已保存'); };
 
 /* ================= 更新（页面 + APK 双检查） ================= */
+/* 全部走异步 fetch（绝不用同步 Java 桥做网络——那会冻结整个界面）；
+   jsDelivr 优先（国内快），raw 兜底 */
 const APK_URL = 'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/DSPocket.apk';
-const VER_URL = 'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/version.json';
+const VER_URLS = [
+  'https://fastly.jsdelivr.net/gh/Leeck-X/DeepSeekWebUser@main/dsapp/version.json',
+  'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/version.json'];
+const HTML_URLS = [
+  'https://fastly.jsdelivr.net/gh/Leeck-X/DeepSeekWebUser@main/dsapp/app.html',
+  'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/app.html'];
 
 function renderVerLine(apkV){
   $('#verline').textContent = '页面 v' + APP_VERSION +
@@ -977,13 +1030,16 @@ function renderVerLine(apkV){
 }
 
 async function checkVersions(){
-  /* 返回 {html, apk, cur_apk, apk_url}；网页自动检查也复用 */
-  if (BRIDGE) return JSON.parse(window.DS.checkVersions());
-  try{
-    const j = await (await fetch(VER_URL)).json();
-    return {html: j.html, apk: j.apk, cur_apk: null,
-            apk_url: j.apk_url || APK_URL};
-  }catch(e){ return null; }
+  /* 返回 {html, apk, cur_apk, apk_url}；异步，不卡界面 */
+  for (const u of VER_URLS){
+    try{
+      const j = await (await fetch(u, {cache: 'no-store'})).json();
+      if (j && j.html) return {html: j.html, apk: j.apk,
+        cur_apk: (BRIDGE && window.DS.apkVersion) ? window.DS.apkVersion() : null,
+        apk_url: j.apk_url || APK_URL};
+    }catch(e){ /* 换下一个源 */ }
+  }
+  return null;
 }
 
 async function offerApk(v){
@@ -1002,14 +1058,22 @@ $('#updnow').onclick = async () => {
   applyCfg(); store.set('cfg', cfg);
   const res = $('#updres'); res.textContent = '检查中…';
   const v = await checkVersions();
-  if (!v){ res.textContent = '检查失败（网络或 version.json）'; return; }
+  if (!v){ res.textContent = '检查失败（version.json 各源均不可达）'; return; }
   const out = [];
   if (v.html && v.html !== APP_VERSION){
-    const url = cfg.updurl;
     if (BRIDGE){
-      const ok = window.DS.applyUpdate(url) === 'ok';
-      out.push(ok ? `页面已更新到 v${v.html}，即将重载` : '页面更新失败');
-      if (ok) setTimeout(() => location.reload(), 900);
+      /* 先异步探测能通的更新源，再只拿可用的直链交给壳（下载快，几乎无感） */
+      let live = null;
+      for (const u of [cfg.updurl, ...HTML_URLS]){
+        if (!u) continue;
+        try{ if ((await fetch(u, {cache: 'no-store'})).ok){ live = u; break; } }catch(e){}
+      }
+      if (!live) out.push(`远端页面 v${v.html} 有新版，但更新源均不可达，下次再试`);
+      else{
+        const ok = window.DS.applyUpdate(live) === 'ok';
+        out.push(ok ? `页面已更新到 v${v.html}，即将重载` : '页面更新失败');
+        if (ok) setTimeout(() => location.reload(), 900);
+      }
     } else out.push(`远端页面 v${v.html} ≠ 本地 v${APP_VERSION}；浏览器模式请打开新文件`);
   } else out.push(`页面 v${APP_VERSION} 已是最新`);
   out.push(v.apk == null ? 'APK 版本未知'
