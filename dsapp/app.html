@@ -249,9 +249,23 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
 
       <h3>数据</h3>
       <div class="btnline">
+        <button class="btn" id="expdata">导出数据</button>
+        <button class="btn" id="impdata">导入数据</button>
         <button class="btn danger" id="clearchat">清空对话</button>
         <button class="btn danger" id="clearlogs">清空日志</button>
       </div>
+      <div class="row" id="dxpanel" style="display:none">
+        <div class="hint" id="dxtitle"></div>
+        <textarea id="dxtext" rows="8" style="width:100%;font-size:11px;
+          font-family:monospace"></textarea>
+        <div class="btnline">
+          <button class="btn" id="dxcopy">复制全部</button>
+          <button class="btn primary" id="dxrestore">恢复数据</button>
+          <button class="btn" id="dxclose">关闭</button>
+        </div>
+      </div>
+      <div class="hint">导出＝把全部数据（设置/Key/对话/预设/笔记本）打包成一段文本，
+        复制后存到备忘录或发给自己的文件助手；换机/重装后「导入数据」粘贴即可恢复。</div>
       <div class="hint">设置保存在浏览器本地（localStorage）。</div>
       <div style="height:20px"></div>
       <button class="btn primary" id="savecfg" style="width:100%">保存设置</button>
@@ -291,7 +305,7 @@ const DEF = {
   updurl: 'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/app.html',
   prov: 'deepseek', lan: ''
 };
-const APP_VERSION = '1.9.1';               // 与 GitHub 上的比对，壳据此热更新
+const APP_VERSION = '1.9.2';               // 与 GitHub 上的比对，壳据此热更新
 const BRIDGE = !!(window.DS && typeof window.DS.checkUpdate === 'function');
 let cfg = Object.assign({}, DEF, store.get('cfg', {}));
 let msgs = store.get('msgs', []);        // {role, content, reasoning?, files?}
@@ -876,6 +890,51 @@ $('#regen').onclick = () => {
 $('#clearchat').onclick = () => {
   if (confirm('清空全部对话？')){ msgs = []; store.set('msgs', msgs);
     newConv(); renderMsgs(); ctxMeter(); }
+};
+/* ---------------- 数据导出 / 导入（换机、重装搬家） ---------------- */
+const DATA_KEYS = ['cfg', 'msgs', 'presets', 'nb', 'logs'];
+function exportPack(){                 // 打包全部 localStorage（剔除图片字节，省体积）
+  const pack = {app: 'dsapp', v: APP_VERSION};
+  for (const k of DATA_KEYS){
+    const raw = localStorage.getItem('dsapp_' + k);
+    if (raw == null) continue;
+    if (k === 'msgs'){
+      try{
+        const arr = JSON.parse(raw).map(m => m.files
+          ? Object.assign({}, m, {files: m.files.map(f => {
+              const c = Object.assign({}, f); delete c.img; return c; })})
+          : m);
+        pack.msgs = JSON.stringify(arr);
+        continue;
+      }catch(e){ /* 原样带出 */ }
+    }
+    pack[k] = raw;
+  }
+  return JSON.stringify(pack);
+}
+function openDx(title, text, editable){
+  $('#dxpanel').style.display = '';
+  $('#dxtitle').textContent = title;
+  const t = $('#dxtext'); t.value = text; t.readOnly = !editable;
+  $('#dxcopy').style.display = editable ? 'none' : '';
+  $('#dxrestore').style.display = editable ? '' : 'none';
+}
+$('#expdata').onclick = () => openDx(
+  '导出：复制下面整段文本，存到备忘录 / 发给自己的文件助手（换机后「导入数据」粘贴恢复）',
+  exportPack(), false);
+$('#impdata').onclick = () => openDx('粘贴之前导出的整段 JSON → 恢复数据', '', true);
+$('#dxcopy').onclick = () => copyText($('#dxtext').value, $('#dxcopy'));
+$('#dxclose').onclick = () => $('#dxpanel').style.display = 'none';
+$('#dxrestore').onclick = () => {
+  try{
+    const p = JSON.parse($('#dxtext').value);
+    if (p.app !== 'dsapp') throw new Error('这不是 DS 口袋的导出数据');
+    let n = 0;
+    for (const k of DATA_KEYS)
+      if (p[k] != null){ localStorage.setItem('dsapp_' + k, p[k]); n++; }
+    alert(`已恢复 ${n} 项数据（对话/设置/预设/笔记本），即将重载`);
+    location.reload();
+  }catch(e){ alert('导入失败：' + (e.message || e)); }
 };
 $('#nbclear').onclick = () => {
   if (!confirm('清空全部状态记录（global 与所有 scene）？')) return;
