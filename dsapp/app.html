@@ -305,7 +305,7 @@ const DEF = {
   updurl: 'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/app.html',
   prov: 'deepseek', lan: ''
 };
-const APP_VERSION = '1.9.2';               // 与 GitHub 上的比对，壳据此热更新
+const APP_VERSION = '1.9.3';               // 与 GitHub 上的比对，壳据此热更新
 const BRIDGE = !!(window.DS && typeof window.DS.checkUpdate === 'function');
 let cfg = Object.assign({}, DEF, store.get('cfg', {}));
 let msgs = store.get('msgs', []);        // {role, content, reasoning?, files?}
@@ -1213,17 +1213,29 @@ function renderVerLine(apkV){
     (BRIDGE ? '' : '（浏览器模式）');
 }
 
+function verCmp(a, b){                 // '1.9.10' > '1.9.2'
+  const pa = String(a).split('.').map(Number), pb = String(b).split('.').map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++){
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d) return d;
+  }
+  return 0;
+}
 async function checkVersions(){
-  /* 返回 {html, apk, cur_apk, apk_url}；异步，不卡界面 */
+  /* 多源各取一份，挑版本号最新的（防 CDN 缓存滞后卡住更新判断） */
+  const got = [];
   for (const u of VER_URLS){
     try{
       const j = await (await fetch(u, {cache: 'no-store'})).json();
-      if (j && j.html) return {html: j.html, apk: j.apk,
-        cur_apk: (BRIDGE && window.DS.apkVersion) ? window.DS.apkVersion() : null,
-        apk_url: j.apk_url || APK_URL};
+      if (j && j.html) got.push(j);
     }catch(e){ /* 换下一个源 */ }
   }
-  return null;
+  if (!got.length) return null;
+  got.sort((a, b) => verCmp(b.html, a.html));
+  const best = got[0];
+  return {html: best.html, apk: best.apk,
+    cur_apk: (BRIDGE && window.DS.apkVersion) ? window.DS.apkVersion() : null,
+    apk_url: (got.find(j => j.apk_url) || best).apk_url || APK_URL};
 }
 
 async function offerApk(v){
