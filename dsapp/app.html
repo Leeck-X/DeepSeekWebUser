@@ -291,7 +291,7 @@ const DEF = {
   updurl: 'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/app.html',
   prov: 'deepseek', lan: ''
 };
-const APP_VERSION = '1.9.0';               // 与 GitHub 上的比对，壳据此热更新
+const APP_VERSION = '1.9.1';               // 与 GitHub 上的比对，壳据此热更新
 const BRIDGE = !!(window.DS && typeof window.DS.checkUpdate === 'function');
 let cfg = Object.assign({}, DEF, store.get('cfg', {}));
 let msgs = store.get('msgs', []);        // {role, content, reasoning?, files?}
@@ -1171,10 +1171,14 @@ async function offerApk(v){
   const btn = $('#dlapk');
   if (v && v.apk && v.cur_apk != null && v.apk !== v.cur_apk){
     btn.style.display = '';
+    btn.textContent = `下载新 APK v${v.apk}`;
     btn.onclick = () => {
       const u = v.apk_url || APK_URL;
-      if (BRIDGE) try{ window.DS.openUrl(u); }catch(e){ location.href = u; }
-      else window.open(u, '_blank');
+      if (BRIDGE && window.DS.dlApk){      // 壳内下载，完成自动弹安装
+        try{ window.DS.dlApk(u); return; }catch(e){}
+      }
+      if (BRIDGE){ try{ window.DS.openUrl(u); return; }catch(e){} }
+      window.open(u, '_blank');
     };
   } else btn.style.display = 'none';
 }
@@ -1205,6 +1209,8 @@ $('#updnow').onclick = async () => {
     : (v.cur_apk == null ? `远端 APK v${v.apk}`
        : (v.apk === v.cur_apk ? `APK v${v.cur_apk} 已是最新`
                                : `APK 有新版本 v${v.apk}`)));
+  if (BRIDGE && window.DS.dlApk && v.cur_apk != null && v.apk && v.apk !== v.cur_apk)
+    out.push('点「下载新 APK」后壳内下载，完成自动弹安装（首次需允许安装未知应用）');
   res.textContent = out.join('；');
   offerApk(v);
   log('INFO', 'update', out.join('；'));
