@@ -201,11 +201,14 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
         <div class="hint" id="verline">页面 v?</div></div>
       <div class="row"><label><input type="checkbox" id="c_autoupd" style="width:auto;vertical-align:-2px">
         启动时自动检查更新（页面热更 + APK 新版提醒）</label></div>
+      <div class="row"><label><input type="checkbox" id="c_apknag" style="width:auto;vertical-align:-2px">
+        有新版 APK 时自动下载并提醒（关闭后只热更新页面，不再弹下载/跳浏览器）</label></div>
       <div class="row"><label>更新源（app.html 的 raw 直链）</label>
         <input id="c_updurl" placeholder="https://raw.githubusercontent.com/…/app.html"></div>
       <div class="btnline">
         <button class="btn primary" id="updnow">立即检查更新</button>
         <button class="btn" id="dlapk" style="display:none">下载新 APK</button>
+        <button class="btn" id="cpapk" style="display:none">复制 APK 链接</button>
         <span id="updres" style="font-size:12px;color:var(--muted);align-self:center"></span>
       </div>
 
@@ -307,7 +310,7 @@ const DEF = {
   updurl: 'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/app.html',
   prov: 'deepseek', lan: ''
 };
-const APP_VERSION = '1.9.4';               // 与 GitHub 上的比对，壳据此热更新
+const APP_VERSION = '1.9.6';               // 与 GitHub 上的比对，壳据此热更新
 const BRIDGE = !!(window.DS && typeof window.DS.checkUpdate === 'function');
 let cfg = Object.assign({}, DEF, store.get('cfg', {}));
 let msgs = store.get('msgs', []);        // {role, content, reasoning?, files?}
@@ -461,6 +464,18 @@ function shrink(dataUrl, maxSide = 1024){     // 压图：省流量也省 localS
   });
 }
 $('#filebtn').onclick = () => $('#fileinput').click();
+const AUDIO_EXT = /\.(wav|mp3|m4a|aac|ogg|oga|opus|flac|webm|amr|3gp|wma|mp4)$/i;
+function isAudioFile(f){ return (f.type || '').startsWith('audio/') || AUDIO_EXT.test(f.name || ''); }
+function looksBinary(t){
+  const head = t.slice(0, 4000);
+  if (!head) return false;
+  let bad = 0;
+  for (let i = 0; i < head.length; i++){
+    const c = head.charCodeAt(i);
+    if (c === 0 || c === 0xFFFD || (c < 9) || (c > 13 && c < 32)) bad++;
+  }
+  return bad / head.length > 0.02;
+}
 function renderPending(){
   const old = $('#_chips'); if (old) old.remove();
   if (!pendingFiles.length) return;
@@ -476,6 +491,11 @@ function renderPending(){
 $('#fileinput').onchange = async e => {
   const files = [...e.target.files]; e.target.value = '';
   for (const f of files){
+    if (isAudioFile(f)){                       // 音频走语音识别，结果放进输入框，不当文本发出
+      log('INFO', 'file', '音频附件转语音识别：' + f.name);
+      await transcribe(f, f.name);
+      continue;
+    }
     if (f.size > 200 * 1024 && !f.type.startsWith('image/')){
       log('WARN', 'file', `文件过大已跳过: ${f.name} (${Math.round(f.size/1024)}KB)`);
       continue;
@@ -489,6 +509,10 @@ $('#fileinput').onchange = async e => {
         pendingFiles.push({name: f.name, img: await shrink(url)});
       } else {
         const text = await f.text();
+        if (looksBinary(text)){                 // 二进制文件当文本发出去只会是乱码
+          alert(`「${f.name}」看起来不是文本文件，已跳过。音频请直接选，会自动识别成文字。`);
+          log('WARN', 'file', '二进制文件已跳过: ' + f.name); continue;
+        }
         pendingFiles.push({name: f.name, text: text.slice(0, 200 * 1024)});
       }
     }catch(err){ log('ERROR', 'file', `读取失败 ${f.name}: ${err}`); }
@@ -929,6 +953,46 @@ $('#dxcopy').onclick = () => copyText($('#dxtext').value, $('#dxcopy'));
 $('#dxclose').onclick = () => $('#dxpanel').style.display = 'none';
 /* 导入：容错解析（BOM/代码围栏/前后杂字/智能引号/双重转义），兼容旧版导出，
    值可为字符串或对象，逐项校验并迁移，导入前自动备份 */
+function salvagePack(t){                      // 导出文本被截断：抢救前面完整的项
+  const i = t.indexOf('{'); if (i < 0) return undefined;
+  let pos = i + 1; const out = {}; let lost = null;
+  const ws = () => { while (pos < t.length && /[\s,]/.test(t[pos])) pos++; };
+  const readStr = () => {                      // 返回结束位置，未闭合返回 -1
+    let j = pos + 1;
+    while (j < t.length){
+      if (t[j] === '\\') j += 2;
+      else if (t[j] === '"') return j + 1;
+      else j++;
+    }
+    return -1;
+  };
+  while (pos < t.length){
+    ws(); if (t[pos] === '}' || pos >= t.length) break;
+    if (t[pos] !== '"') break;
+    const ke = readStr(); if (ke < 0) break;
+    const key = t.slice(pos + 1, ke - 1); pos = ke; ws();
+    if (t[pos] !== ':'){ lost = key; break; }
+    pos++; ws();
+    let end = -1;
+    if (t[pos] === '"') end = readStr();
+    else if (t[pos] === '{' || t[pos] === '['){
+      let d = 0, inS = false;
+      for (let j = pos; j < t.length; j++){
+        const c = t[j];
+        if (inS){ if (c === '\\') j++; else if (c === '"') inS = false; }
+        else if (c === '"') inS = true;
+        else if (c === '{' || c === '[') d++;
+        else if (c === '}' || c === ']'){ if (--d === 0){ end = j + 1; break; } }
+      }
+    } else { const m = /^[^,}\s]+/.exec(t.slice(pos)); end = m ? pos + m[0].length : -1; }
+    if (end < 0){ lost = key; break; }
+    try{ out[key] = JSON.parse(t.slice(pos, end)); }catch(e){ lost = key; break; }
+    pos = end;
+  }
+  if (!Object.keys(out).length) return undefined;
+  Object.defineProperty(out, '_lost', {value: lost, enumerable: false});
+  return out;
+}
 function parsePack(raw){
   let t = String(raw || '').replace(/^\uFEFF/, '').trim();
   t = t.replace(/^```[a-zA-Z]*\s*/, '').replace(/```\s*$/, '').trim();
@@ -941,6 +1005,7 @@ function parsePack(raw){
   }
   if (p === undefined)                                       // 聊天软件把引号改成弯引号
     p = tryParse(t.replace(/[\u201c\u201d]/g, '"').replace(/[\u2018\u2019]/g, "'"));
+  if (p === undefined) p = salvagePack(t);                   // 截断的导出：保留前面完整的项
   if (p === undefined) throw new Error('不是有效的 JSON（可能复制不完整，试试「选择文件」导入）');
   if (!p || typeof p !== 'object' || Array.isArray(p)) throw new Error('数据格式不对');
   return p;
@@ -1004,6 +1069,7 @@ function restoreData(text){
     catch(e){ bad.push(k + '(存储失败)'); }
   }
   if (!ok.length) throw new Error('所有项目都无法解析：' + bad.join('、'));
+  if (p._lost) bad.push(p._lost + '(导出文本被截断，该项丢失)');
   return {ok, bad};
 }
 $('#dxrestore').onclick = () => {
@@ -1046,18 +1112,32 @@ function pickMime(){
     if (MediaRecorder.isTypeSupported(m)) return m;
   return '';
 }
+function micFail(why){                         // 说清原因，再问要不要改选录音文件
+  let msg;
+  const cur = (BRIDGE && window.DS.apkVersion) ? window.DS.apkVersion() : null;
+  if (BRIDGE && (!window.DS.apkVersion || legacyShell(cur)))
+    msg = `当前 APK 壳 v${cur} 太旧，没有麦克风权限，无法录音。\n\n` + LEGACY_MSG;
+  else if (/NotAllowed|Permission/i.test(why))
+    msg = '麦克风被拒绝。请到 系统设置 → 应用 → DS 口袋 → 权限 → 开启麦克风，然后彻底关掉 App 重新打开。';
+  else if (/NotFound|Devices/i.test(why))
+    msg = '没有找到可用的麦克风设备。';
+  else if (/unsupported/.test(why))
+    msg = '当前环境不支持录音（浏览器需 HTTPS 访问；或请使用 DS 口袋 App）。';
+  else msg = '无法使用麦克风：' + why;
+  if (confirm(msg + '\n\n改为选择一个现成的录音文件（wav/m4a/mp3…）来识别吗？')) $('#asrfile').click();
+}
 async function startRecLP(myId){
   if (!cfg.key){ alert('先在「设置」里填 API Key（ASR 走官方接口）'); return; }
   if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) || !window.MediaRecorder){
-    log('WARN', 'asr', '此环境不支持录音（需 HTTPS/App 壳），改为选择录音文件');
-    $('#asrfile').click(); return;
+    log('WARN', 'asr', '此环境不支持录音（需 HTTPS 或 App 壳）');
+    micFail('unsupported'); return;
   }
   let stream;
   try{
     stream = await navigator.mediaDevices.getUserMedia({audio: true});
-  }catch(e){                                  // 没授权：改选录音文件
-    log('WARN', 'asr', '麦克风不可用（' + (e.name || '') + ' ' + e.message + '），改为选择录音文件');
-    $('#asrfile').click();
+  }catch(e){
+    log('WARN', 'asr', '麦克风不可用（' + (e.name || '') + ' ' + e.message + '）');
+    micFail((e.name || '') + ' ' + (e.message || ''));
     return;
   }
   if (myId !== pressId || !pressDown){        // 授权弹窗期间手指已松开：不录，避免卡死在录音状态
@@ -1245,6 +1325,7 @@ function applyCfg(){
   cfg.temp = +$('#c_temp').value;
   cfg.maxin = +$('#c_maxin').value || DEF.maxin;
   cfg.autoupd = $('#c_autoupd').checked;
+  cfg.apknag = $('#c_apknag').checked;
   cfg.updurl = $('#c_updurl').value.trim() || DEF.updurl;
   cfg.notebook = $('#c_nb').checked;
   cfg.imgsend = $('#c_img').checked;
@@ -1270,6 +1351,7 @@ function loadCfgUI(){
   $('#c_win').value = String(cfg.win); $('#c_ratio').value = cfg.ratio;
   $('#c_temp').value = cfg.temp; $('#c_maxin').value = cfg.maxin;
   $('#c_autoupd').checked = cfg.autoupd !== false;
+  $('#c_apknag').checked = cfg.apknag !== false;
   $('#c_updurl').value = cfg.updurl;
   $('#c_nb').checked = cfg.notebook !== false;
   $('#c_img').checked = cfg.imgsend === true;
@@ -1317,7 +1399,7 @@ $('#c_ratio').oninput = e => { $('#ratioval').textContent = e.target.value + '%'
 $('#c_temp').oninput = e => $('#tempval').textContent = e.target.value;
 $('#savecfg').onclick = () => { applyCfg(); store.set('cfg', cfg);
   if (BRIDGE) try{ window.DS.setPrefs(JSON.stringify(
-    {auto: cfg.autoupd !== false, url: cfg.updurl})); }catch(e){}
+    {auto: cfg.autoupd !== false && cfg.apknag !== false, url: cfg.updurl})); }catch(e){}
   log('INFO','cfg','设置已保存'); alert('已保存'); };
 
 /* ================= 更新（页面 + APK 双检查） ================= */
@@ -1362,20 +1444,36 @@ async function checkVersions(){
     apk_url: (got.find(j => j.apk_url) || best).apk_url || APK_URL};
 }
 
+/* 旧壳（<1.9）与新 APK 签名证书不同，Android 不允许覆盖安装；且旧壳没有麦克风权限 */
+function legacyShell(curApk){ return !!curApk && verCmp(curApk, '1.9') < 0; }
+const LEGACY_MSG = '当前 APK 壳版本过旧（v1.5 及更早的签名与新版不同，系统会拒绝覆盖安装；' +
+  '旧壳也没有麦克风权限，所以语音用不了、更新总是失败）。页面本身已是最新，功能不受影响，' +
+  '只有语音和 APK 自更新需要换壳。换壳步骤：设置→数据→导出并存成文件 → 卸载旧「DS 口袋」→ ' +
+  '安装新 APK（点「复制 APK 链接」到浏览器下载）→ 设置→数据→选择文件导入。';
 async function offerApk(v){
-  const btn = $('#dlapk');
-  if (v && v.apk && v.cur_apk != null && v.apk !== v.cur_apk){
-    btn.style.display = '';
-    btn.textContent = `下载新 APK v${v.apk}`;
-    btn.onclick = () => {
-      const u = v.apk_url || APK_URL;
-      if (BRIDGE && window.DS.dlApk){      // 壳内下载，完成自动弹安装
-        try{ window.DS.dlApk(u); return; }catch(e){}
-      }
-      if (BRIDGE){ try{ window.DS.openUrl(u); return; }catch(e){} }
-      window.open(u, '_blank');
-    };
-  } else btn.style.display = 'none';
+  const btn = $('#dlapk'), cp = $('#cpapk');
+  const behind = v && v.apk && v.cur_apk != null && verCmp(v.apk, v.cur_apk) > 0;
+  if (!behind){ btn.style.display = 'none'; cp.style.display = 'none'; return; }
+  const u = v.apk_url || APK_URL;
+  cp.style.display = '';
+  cp.onclick = async () => {
+    try{ await navigator.clipboard.writeText(u); alert('已复制，粘贴到浏览器下载：\n' + u); }
+    catch(e){ prompt('长按复制链接：', u); }
+  };
+  if (legacyShell(v.cur_apk)){                 // 装不上，别再诱导下载
+    btn.style.display = 'none';
+    $('#updres').textContent = LEGACY_MSG;
+    return;
+  }
+  btn.style.display = '';
+  btn.textContent = `下载新 APK v${v.apk}`;
+  btn.onclick = () => {
+    if (BRIDGE && window.DS.dlApk){            // 壳内下载，完成自动弹安装；失败时壳会跳浏览器
+      try{ window.DS.dlApk(u); return; }catch(e){}
+    }
+    if (BRIDGE){ try{ window.DS.openUrl(u); return; }catch(e){} }
+    window.open(u, '_blank');
+  };
 }
 
 $('#updnow').onclick = async () => {
@@ -1402,12 +1500,12 @@ $('#updnow').onclick = async () => {
   } else out.push(`页面 v${APP_VERSION} 已是最新`);
   out.push(v.apk == null ? 'APK 版本未知'
     : (v.cur_apk == null ? `远端 APK v${v.apk}`
-       : (v.apk === v.cur_apk ? `APK v${v.cur_apk} 已是最新`
-                               : `APK 有新版本 v${v.apk}`)));
-  if (BRIDGE && window.DS.dlApk && v.cur_apk != null && v.apk && v.apk !== v.cur_apk)
+       : (verCmp(v.apk, v.cur_apk) <= 0 ? `APK v${v.cur_apk} 已是最新`
+                               : (legacyShell(v.cur_apk) ? `APK 壳 v${v.cur_apk} 过旧（需卸载重装，见下）` : `APK 有新版本 v${v.apk}`))));
+  if (BRIDGE && window.DS.dlApk && v.cur_apk != null && v.apk && verCmp(v.apk, v.cur_apk) > 0 && !legacyShell(v.cur_apk))
     out.push('点「下载新 APK」后壳内下载，完成自动弹安装（首次需允许安装未知应用）');
   res.textContent = out.join('；');
-  offerApk(v);
+  await offerApk(v);
   log('INFO', 'update', out.join('；'));
 };
 
@@ -1525,9 +1623,27 @@ $('#pcancel').onclick = closeEditor;
 /* ================= 启动 ================= */
 loadCfgUI(); renderMsgs(); ctxMeter(); renderPresets(); nbHint();
 renderVerLine(BRIDGE ? window.DS.apkVersion() : null);
-(async () => {                 // 启动时也看一眼 APK 新版（页面热更由壳处理）
+(async () => {
+  if (BRIDGE) try{ window.DS.setPrefs(JSON.stringify(      // 同步壳的自动更新开关
+    {auto: cfg.autoupd !== false && cfg.apknag !== false, url: cfg.updurl})); }catch(e){}
   if (!cfg.autoupd) return;
-  try{ const v = await checkVersions(); if (v) offerApk(v); }catch(e){}
+  try{
+    const v = await checkVersions(); if (!v) return;
+    /* 关闭「APK 自动下载」后壳不再自检，页面自己接管热更新（不碰 APK） */
+    if (BRIDGE && cfg.apknag === false && v.html && verCmp(v.html, APP_VERSION) > 0){
+      for (const u of [cfg.updurl, ...HTML_URLS]){
+        if (!u) continue;
+        try{
+          if ((await fetch(u, {cache: 'no-store'})).ok){
+            if (window.DS.applyUpdate(u) === 'ok'){ log('INFO', 'update', '页面已热更新到 v' + v.html); location.reload(); return; }
+            break;
+          }
+        }catch(e){}
+      }
+    }
+    if (cfg.apknag !== false) offerApk(v);
+    else if (legacyShell(v.cur_apk)) log('INFO', 'update', '旧壳 v' + v.cur_apk + '：已关闭 APK 提醒');
+  }catch(e){}
 })();
 if (cfg.key) balance();
 log('INFO', 'app', 'DS 口袋启动，模型 ' + cfg.model);
