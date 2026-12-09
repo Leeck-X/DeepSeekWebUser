@@ -200,9 +200,9 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
       <div class="row"><label>当前版本</label>
         <div class="hint" id="verline">页面 v?</div></div>
       <div class="row"><label><input type="checkbox" id="c_autoupd" style="width:auto;vertical-align:-2px">
-        启动时自动检查更新（页面热更 + APK 新版提醒）</label></div>
+        启动时自动检查更新（页面自动热更；APK 只提示，不自动下载）</label></div>
       <div class="row"><label><input type="checkbox" id="c_apknag" style="width:auto;vertical-align:-2px">
-        有新版 APK 时自动下载并提醒（关闭后只热更新页面，不再弹下载/跳浏览器）</label></div>
+        有新版 APK 时显示「下载新 APK」按钮（只提示，不会自动下载）</label></div>
       <div class="row"><label>更新源（app.html 的 raw 直链）</label>
         <input id="c_updurl" placeholder="https://raw.githubusercontent.com/…/app.html"></div>
       <div class="btnline">
@@ -310,7 +310,7 @@ const DEF = {
   updurl: 'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/app.html',
   prov: 'deepseek', lan: ''
 };
-const APP_VERSION = '1.9.6';               // 与 GitHub 上的比对，壳据此热更新
+const APP_VERSION = '1.9.7';               // 与 GitHub 上的比对，壳据此热更新
 const BRIDGE = !!(window.DS && typeof window.DS.checkUpdate === 'function');
 let cfg = Object.assign({}, DEF, store.get('cfg', {}));
 let msgs = store.get('msgs', []);        // {role, content, reasoning?, files?}
@@ -1399,7 +1399,7 @@ $('#c_ratio').oninput = e => { $('#ratioval').textContent = e.target.value + '%'
 $('#c_temp').oninput = e => $('#tempval').textContent = e.target.value;
 $('#savecfg').onclick = () => { applyCfg(); store.set('cfg', cfg);
   if (BRIDGE) try{ window.DS.setPrefs(JSON.stringify(
-    {auto: cfg.autoupd !== false && cfg.apknag !== false, url: cfg.updurl})); }catch(e){}
+    {auto: false, url: cfg.updurl})); }catch(e){}
   log('INFO','cfg','设置已保存'); alert('已保存'); };
 
 /* ================= 更新（页面 + APK 双检查） ================= */
@@ -1624,13 +1624,13 @@ $('#pcancel').onclick = closeEditor;
 loadCfgUI(); renderMsgs(); ctxMeter(); renderPresets(); nbHint();
 renderVerLine(BRIDGE ? window.DS.apkVersion() : null);
 (async () => {
-  if (BRIDGE) try{ window.DS.setPrefs(JSON.stringify(      // 同步壳的自动更新开关
-    {auto: cfg.autoupd !== false && cfg.apknag !== false, url: cfg.updurl})); }catch(e){}
+  /* 壳自带的启动自检用“版本号不相等”判断，只要 CDN 缓存的 version.json 滞后（挂代理时常见）
+     就会误报“发现新 APK”并去下载、失败后跳浏览器。这里把壳的自检关掉，由页面按“远端更新才算新”接管 */
+  if (BRIDGE) try{ window.DS.setPrefs(JSON.stringify({auto: false, url: cfg.updurl})); }catch(e){}
   if (!cfg.autoupd) return;
   try{
     const v = await checkVersions(); if (!v) return;
-    /* 关闭「APK 自动下载」后壳不再自检，页面自己接管热更新（不碰 APK） */
-    if (BRIDGE && cfg.apknag === false && v.html && verCmp(v.html, APP_VERSION) > 0){
+    if (BRIDGE && v.html && verCmp(v.html, APP_VERSION) > 0){       // 页面热更新
       for (const u of [cfg.updurl, ...HTML_URLS]){
         if (!u) continue;
         try{
@@ -1641,8 +1641,7 @@ renderVerLine(BRIDGE ? window.DS.apkVersion() : null);
         }catch(e){}
       }
     }
-    if (cfg.apknag !== false) offerApk(v);
-    else if (legacyShell(v.cur_apk)) log('INFO', 'update', '旧壳 v' + v.cur_apk + '：已关闭 APK 提醒');
+    if (cfg.apknag !== false) await offerApk(v);                    // 仅提示 APK，不自动下载
   }catch(e){}
 })();
 if (cfg.key) balance();
