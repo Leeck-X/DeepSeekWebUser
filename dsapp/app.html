@@ -142,7 +142,7 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
       <button id="send">➤</button>
     </div>
     <input type="file" id="fileinput" multiple hidden>
-    <input type="file" id="dxfileinput" accept=".json,.txt,text/*,application/json" hidden>
+    <input type="file" id="dxfileinput" accept=".json,application/json,text/plain" hidden>
     <input type="file" id="asrfile" accept="audio/*,.wav,.m4a,.mp3,.aac,.ogg,.webm" hidden>
   </section>
 
@@ -253,24 +253,13 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
 
       <h3>数据</h3>
       <div class="btnline">
-        <button class="btn" id="expdata">导出数据</button>
-        <button class="btn" id="impdata">导入数据</button>
+        <button class="btn" id="expdata">导出到文件</button>
+        <button class="btn" id="impdata">从文件导入</button>
         <button class="btn danger" id="clearchat">清空对话</button>
         <button class="btn danger" id="clearlogs">清空日志</button>
       </div>
-      <div class="row" id="dxpanel" style="display:none">
-        <div class="hint" id="dxtitle"></div>
-        <textarea id="dxtext" rows="8" style="width:100%;font-size:11px;
-          font-family:monospace"></textarea>
-        <div class="btnline">
-          <button class="btn" id="dxcopy">复制全部</button>
-          <button class="btn" id="dxfile">选择文件</button>
-          <button class="btn primary" id="dxrestore">恢复数据</button>
-          <button class="btn" id="dxclose">关闭</button>
-        </div>
-      </div>
-      <div class="hint">导出＝把全部数据（设置/Key/对话/预设/笔记本）打包成一段文本，
-        复制后存到备忘录或发给自己的文件助手；换机/重装后「导入数据」粘贴即可恢复。</div>
+      <div class="hint">导出＝把全部数据（设置/Key/对话/预设/笔记本）保存成一个 .json 文件，
+        选择保存位置即可；换机/重装后点「导入数据」选择该文件恢复。导入前会自动备份当前数据。</div>
       <div class="hint">设置保存在浏览器本地（localStorage）。</div>
       <div style="height:20px"></div>
       <button class="btn primary" id="savecfg" style="width:100%">保存设置</button>
@@ -310,7 +299,7 @@ const DEF = {
   updurl: 'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/app.html',
   prov: 'deepseek', lan: ''
 };
-const APP_VERSION = '1.9.7';               // 与 GitHub 上的比对，壳据此热更新
+const APP_VERSION = '1.9.8';               // 与 GitHub 上的比对，壳据此热更新
 const BRIDGE = !!(window.DS && typeof window.DS.checkUpdate === 'function');
 let cfg = Object.assign({}, DEF, store.get('cfg', {}));
 let msgs = store.get('msgs', []);        // {role, content, reasoning?, files?}
@@ -938,19 +927,37 @@ function exportPack(){                 // 打包全部 localStorage（剔除图�
   }
   return JSON.stringify(pack);
 }
-function openDx(title, text, editable){
-  $('#dxpanel').style.display = '';
-  $('#dxtitle').textContent = title;
-  const t = $('#dxtext'); t.value = text; t.readOnly = !editable;
-  $('#dxcopy').style.display = editable ? 'none' : '';
-  $('#dxrestore').style.display = editable ? '' : 'none';
+function exportName(){
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  return `dsapp-backup-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}.json`;
 }
-$('#expdata').onclick = () => openDx(
-  '导出：复制下面整段文本，存到备忘录 / 发给自己的文件助手（换机后「导入数据」粘贴恢复）',
-  exportPack(), false);
-$('#impdata').onclick = () => openDx('粘贴之前导出的整段 JSON → 恢复数据', '', true);
-$('#dxcopy').onclick = () => copyText($('#dxtext').value, $('#dxcopy'));
-$('#dxclose').onclick = () => $('#dxpanel').style.display = 'none';
+async function saveToFile(name, text){
+  if (BRIDGE && window.DS.saveFile){                      // App 壳：系统“保存到…”对话框
+    window.DS.saveFile(name, text);
+    return 'native';
+  }
+  if (BRIDGE){                                            // 旧壳没有保存能力
+    alert('当前 APK 壳版本不支持保存文件，请先更新 APK 到 v1.9.5 以上后再导出。\n（数据仍在本机，没有丢失）');
+    return null;
+  }
+  const file = new File([text], name, {type: 'application/json'});
+  if (navigator.canShare && navigator.canShare({files: [file]})){
+    try{ await navigator.share({files: [file], title: name}); return 'share'; }
+    catch(e){ if (e && e.name === 'AbortError') return null; }
+  }
+  const a = document.createElement('a');                  // 普通浏览器：直接下载
+  a.href = URL.createObjectURL(file); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  return 'download';
+}
+$('#expdata').onclick = async () => {
+  const name = exportName();
+  const how = await saveToFile(name, exportPack());
+  if (how === 'native') log('INFO', 'export', '已调起系统保存对话框：' + name);
+  else if (how) log('INFO', 'export', '已导出：' + name + '（' + how + '）');
+};
+$('#impdata').onclick = () => $('#dxfileinput').click();
 /* 导入：容错解析（BOM/代码围栏/前后杂字/智能引号/双重转义），兼容旧版导出，
    值可为字符串或对象，逐项校验并迁移，导入前自动备份 */
 function salvagePack(t){                      // 导出文本被截断：抢救前面完整的项
@@ -1072,19 +1079,17 @@ function restoreData(text){
   if (p._lost) bad.push(p._lost + '(导出文本被截断，该项丢失)');
   return {ok, bad};
 }
-$('#dxrestore').onclick = () => {
-  try{
-    const r = restoreData($('#dxtext').value);
-    alert(`已恢复：${r.ok.join('、')}` + (r.bad.length ? `\n跳过：${r.bad.join('、')}` : '') + '\n即将重载');
-    location.reload();
-  }catch(e){ alert('导入失败：' + (e.message || e)); log('ERROR', 'import', String(e.message || e)); }
-};
-$('#dxfile').onclick = () => $('#dxfileinput').click();
-$('#dxfileinput').onchange = async e => {                     // 大数据/粘贴被截断时用文件导入
+$('#dxfileinput').onchange = async e => {                     // 从文件导入（唯一的导入方式）
   const f = e.target.files[0]; e.target.value = '';
   if (!f) return;
-  try{ $('#dxtext').value = await f.text(); alert('文件已读入，点「恢复数据」确认'); }
-  catch(err){ alert('读取文件失败：' + err.message); }
+  try{
+    const text = await f.text();
+    parsePack(text);                                          // 先校验，不合法就别覆盖
+    if (!confirm(`用「${f.name}」里的数据覆盖当前数据？\\n（覆盖前会自动备份当前数据）`)) return;
+    const r = restoreData(text);
+    alert(`已恢复：${r.ok.join('、')}` + (r.bad.length ? `\\n跳过：${r.bad.join('、')}` : '') + '\\n即将重载');
+    location.reload();
+  }catch(err){ alert('导入失败：' + (err.message || err)); log('ERROR', 'import', String(err.message || err)); }
 };
 $('#nbclear').onclick = () => {
   if (!confirm('清空全部状态记录（global 与所有 scene）？')) return;
