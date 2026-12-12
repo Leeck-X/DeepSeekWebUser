@@ -344,7 +344,7 @@ const DEF = {
   updurl: 'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/app.html',
   prov: 'deepseek', lan: ''
 };
-const APP_VERSION = '1.9.14';              // 与 GitHub 上的比对，壳据此热更新
+const APP_VERSION = '1.9.15';              // 与 GitHub 上的比对，壳据此热更新
 const BRIDGE = !!(window.DS && typeof window.DS.checkUpdate === 'function');
 let cfg = Object.assign({}, DEF, store.get('cfg', {}));
 let msgs = store.get('msgs', []);        // {role, content, reasoning?, files?}
@@ -1647,7 +1647,7 @@ function verCmp(a, b){                 // '1.9.10' > '1.9.2'
   }
   return 0;
 }
-async function checkVersions(){
+async function checkVersions(deep){
   /* 多源各取一份，挑版本号最新的（防 CDN 缓存滞后卡住更新判断） */
   const got = [];
   for (const u of VER_URLS){
@@ -1659,7 +1659,17 @@ async function checkVersions(){
   if (!got.length) return null;
   got.sort((a, b) => verCmp(b.html, a.html));
   const best = got[0];
-  return {html: best.html, apk: best.apk,
+  let htmlV = best.html;
+  if (deep){                       // 手动检查：直接读页面里的真实版本，绕开 version.json 的 CDN 缓存
+    for (const u of HTML_URLS){
+      try{
+        const t = await (await fetch(u, {cache: 'no-store'})).text();
+        const m = /APP_VERSION\s*=\s*'([^']+)'/.exec(t);
+        if (m){ if (verCmp(m[1], htmlV) > 0) htmlV = m[1]; break; }
+      }catch(e){ /* 换下一个源 */ }
+    }
+  }
+  return {html: htmlV, apk: best.apk,
     cur_apk: (BRIDGE && window.DS.apkVersion) ? window.DS.apkVersion() : null,
     apk_url: (got.find(j => j.apk_url) || best).apk_url || APK_URL};
 }
@@ -1699,7 +1709,7 @@ async function offerApk(v){
 $('#updnow').onclick = async () => {
   applyCfg(); store.set('cfg', cfg);
   const res = $('#updres'); res.textContent = '检查中…';
-  const v = await checkVersions();
+  const v = await checkVersions(true);
   if (!v){ res.textContent = '检查失败（version.json 各源均不可达）'; return; }
   const out = [];
   if (v.html && verCmp(v.html, APP_VERSION) > 0){

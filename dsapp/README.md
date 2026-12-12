@@ -5,7 +5,7 @@
 
 ## 直接安装 APK（推荐）
 
-1. 下载本目录的 `DSPocket.apk`（约 65KB，v1.9.14，versionCode 19）；
+1. 下载本目录的 `DSPocket.apk`（约 65KB，v1.9.15，versionCode 20）；
 2. 手机上点开安装（允许"未知来源"）；无签名警告为正常现象——用的是自签名；
 3. 首次启动进入「设置」填 API Key 即用。
 
@@ -169,17 +169,20 @@ SHA256 `280a77fb5863f52982f1e94abafeff24a8161e90dc2a61eb2b23064b2f9428e3`）。
     录音时按钮变红并有呼吸光圈；识别中显示计时浮条，成功后自动发出并显示 AI 回复；
   - 消息操作新增「撤回」（仅最新一条用户消息）：二次确认后删除该消息及其后的 AI 回复，
     文字放回输入框，方便语音识别不准时改完重发。
+- **v1.9.15（versionCode 20）**：手动「立即检查更新」不再只看 `version.json`
+  （该文件常被 CDN 缓存滞后），而是直接读远端页面的 `APP_VERSION` 取最高，
+  避免“明明有新版本却提示已是最新”。
 
 ## APK 说明
 
-- **`DSPocket.apk`（v1.9.14 / versionCode 19，已签名，可直接安装）**：内置 v1.9.14 页面，
+- **`DSPocket.apk`（v1.9.15 / versionCode 20，已签名，可直接安装）**：内置 v1.9.15 页面，
   `targetSdkVersion 34`（不再有“旧版 Android”提示），壳带 WebView 麦克风授权
   （onPermissionRequest → 先申请系统权限再 grant）+ `RECORD_AUDIO` / `MODIFY_AUDIO_SETTINGS` 权限，
   支持导出时弹系统“保存到…”对话框（`DS.saveFile`）。
   同签名（SHA-256 `280a77fb…`）可直接覆盖 v1.9.2 及以后各版；更早的旧签名版本需卸载重装一次。
 - `DSPocket-1.9.4-unsigned.apk` / `DSPocket-1.9.5-unsigned.apk` 为历史未签名包，
   需用同一把密钥签名后才能安装，仅保留备查。
-- `version.json` 的 `apk` 已为 1.9.14；页面 v1.9.7+ 启动时接管热更与 APK 提示，
+- `version.json` 的 `apk` 已为 1.9.15；页面 v1.9.7+ 启动时接管热更与 APK 提示，
   按“远端版本更高才算新”判断（壳自检误报已关闭）。
 - 密钥与构建：`dsapp.keystore`（alias `dsapp`，密码 `dsapp2026`）+ `android/`
   （`sh android/build.sh` 一键出包），详见下节。
