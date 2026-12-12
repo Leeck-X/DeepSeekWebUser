@@ -5,7 +5,7 @@
 
 ## 直接安装 APK（推荐）
 
-1. 下载本目录的 `DSPocket.apk`（约 65KB，v1.9.11，versionCode 16）；
+1. 下载本目录的 `DSPocket.apk`（约 65KB，v1.9.12，versionCode 17）；
 2. 手机上点开安装（允许"未知来源"）；无签名警告为正常现象——用的是自签名；
 3. 首次启动进入「设置」填 API Key 即用。
 
@@ -150,17 +150,25 @@ SHA256 `280a77fb5863f52982f1e94abafeff24a8161e90dc2a61eb2b23064b2f9428e3`）。
   - 壳：实现页面调用的 `DS.saveFile`（系统“保存到…”对话框，导出 .json 到自选位置）；
     并对残留的 JS `alert/confirm/prompt` 统一使用 Material 对话框，标题显示「DS 口袋」，
     不再出现“网址为 file:// 的网页显示”这种老式标题。
+- **v1.9.12（versionCode 17）**：修“一点更新就重载跳回对话、更新按钮点不到”和导入后配置不生效。
+  - 热更新前先用页面内容校验真实 `APP_VERSION`，CDN 给的旧页面不再被写入本地
+    （此前会写成旧版→重载仍是旧版→每次启动都重载，看起来像死循环）；
+  - 更新完弹「立即重载 / 稍后」确认，不再倒计时自动重载；当前标签页会记忆
+    （`dsapp_tab`），重载后仍停在「设置」；
+  - 导入后**立即**把配置/对话/预设/笔记本装入内存与界面（无需重载就能看到 Key、模型、预设），
+    再问是否重载；导入结果逐项显示（cfg 是否含 Key、消息条数、预设数、笔记本条目数）；
+  - 导出前先保存界面当前填写的配置，且未写过的项也会带默认结构，保证换机还原完整。
 
 ## APK 说明
 
-- **`DSPocket.apk`（v1.9.11 / versionCode 16，已签名，可直接安装）**：内置 v1.9.11 页面，
+- **`DSPocket.apk`（v1.9.12 / versionCode 17，已签名，可直接安装）**：内置 v1.9.12 页面，
   `targetSdkVersion 34`（不再有“旧版 Android”提示），壳带 WebView 麦克风授权
   （onPermissionRequest → 先申请系统权限再 grant）+ `RECORD_AUDIO` / `MODIFY_AUDIO_SETTINGS` 权限，
   支持导出时弹系统“保存到…”对话框（`DS.saveFile`）。
   同签名（SHA-256 `280a77fb…`）可直接覆盖 v1.9.2 及以后各版；更早的旧签名版本需卸载重装一次。
 - `DSPocket-1.9.4-unsigned.apk` / `DSPocket-1.9.5-unsigned.apk` 为历史未签名包，
   需用同一把密钥签名后才能安装，仅保留备查。
-- `version.json` 的 `apk` 已为 1.9.11；页面 v1.9.7+ 启动时接管热更与 APK 提示，
+- `version.json` 的 `apk` 已为 1.9.12；页面 v1.9.7+ 启动时接管热更与 APK 提示，
   按“远端版本更高才算新”判断（壳自检误报已关闭）。
 - 密钥与构建：`dsapp.keystore`（alias `dsapp`，密码 `dsapp2026`）+ `android/`
   （`sh android/build.sh` 一键出包），详见下节。
