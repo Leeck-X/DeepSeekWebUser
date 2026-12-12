@@ -114,6 +114,18 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
 #qbar{display:flex;align-items:center;gap:8px;margin:0 12px 4px;padding:5px 10px;
   font-size:12px;color:var(--muted);background:var(--bg3);border-radius:8px}
 #qbar span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* ---------- 语音处理中浮条 ---------- */
+#asrbusy{position:fixed;bottom:86px;left:50%;transform:translateX(-50%) translateY(8px);
+  display:none;align-items:center;gap:9px;padding:10px 16px;border-radius:14px;
+  background:rgba(26,28,38,.96);border:1px solid #363a4a;color:#e3e5ee;font-size:13px;
+  box-shadow:0 14px 38px rgba(0,0,0,.55);z-index:12;opacity:0;
+  transition:opacity .18s ease,transform .18s ease;max-width:88vw}
+#asrbusy.on{display:flex;opacity:1;transform:translateX(-50%) translateY(0)}
+#asrbusy .spin{width:14px;height:14px;flex:none;border-radius:50%;
+  border:2px solid rgba(255,255,255,.2);border-top-color:var(--brand2);
+  animation:asrSpin .8s linear infinite}
+#asrbusy.done .spin{border:none;animation:none;width:auto;height:auto;color:var(--ok);font-size:14px}
+@keyframes asrSpin{to{transform:rotate(360deg)}}
 /* ---------- 应用内弹窗（替代系统 alert/confirm） ---------- */
 #modal{position:fixed;inset:0;z-index:60;display:none;align-items:center;justify-content:center;
   padding:24px;background:rgba(6,7,10,.62);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
@@ -153,6 +165,7 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
     </div>
     <div id="msgs"><div class="empty">还没有消息</div></div>
     <div id="reclong">🎙 录音中…</div>
+    <div id="asrbusy"><i class="spin"></i><span id="asrbustext">正在识别语音…</span></div>
     <div id="qbar" style="display:none"><span id="qtext"></span>
       <button id="qcancel" style="font-size:11px;color:var(--muted);
         background:none;border:none;padding:2px 4px">✕</button></div>
@@ -325,7 +338,7 @@ const DEF = {
   updurl: 'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/app.html',
   prov: 'deepseek', lan: ''
 };
-const APP_VERSION = '1.9.12';              // 与 GitHub 上的比对，壳据此热更新
+const APP_VERSION = '1.9.13';              // 与 GitHub 上的比对，壳据此热更新
 const BRIDGE = !!(window.DS && typeof window.DS.checkUpdate === 'function');
 let cfg = Object.assign({}, DEF, store.get('cfg', {}));
 let msgs = store.get('msgs', []);        // {role, content, reasoning?, files?}
@@ -1214,6 +1227,41 @@ function pickMime(){
     if (MediaRecorder.isTypeSupported(m)) return m;
   return '';
 }
+/* ---------- 识别中浮条：转圈 + 实时秒数，成功变 ✓ ---------- */
+let asrT0 = 0, asrTick = null, asrHide = null;
+function asrBusy(label){
+  const el = $('#asrbusy'), sp = el.querySelector('.spin');
+  if (asrHide){ clearTimeout(asrHide); asrHide = null; }
+  el.classList.remove('done'); sp.textContent = '';
+  el.classList.add('on');
+  asrT0 = Date.now();
+  const paint = () => {
+    const s = ((Date.now() - asrT0) / 1000).toFixed(1);
+    $('#asrbustext').textContent = `${label} ${s}s`;
+  };
+  paint();
+  if (asrTick) clearInterval(asrTick);
+  asrTick = setInterval(paint, 100);
+}
+function asrBusyDone(text){
+  if (asrTick){ clearInterval(asrTick); asrTick = null; }
+  const el = $('#asrbusy');
+  el.classList.add('done');
+  el.querySelector('.spin').textContent = '✓';
+  $('#asrbustext').textContent = text || '已转成文字';
+  asrHide = setTimeout(asrBusyOff, 1100);
+}
+function asrBusyOff(){
+  if (asrTick){ clearInterval(asrTick); asrTick = null; }
+  if (asrHide){ clearTimeout(asrHide); asrHide = null; }
+  $('#asrbusy').classList.remove('on', 'done');
+}
+function asrNotice(text){                       // 一句话提示（不转圈），1.4s 自动消失
+  asrBusy(text);
+  if (asrTick){ clearInterval(asrTick); asrTick = null; }
+  if (asrHide) clearTimeout(asrHide);
+  asrHide = setTimeout(asrBusyOff, 1400);
+}
 async function micFail(why){                   // 说清原因，再问要不要改选录音文件 / 开权限
   let msg;
   const cur = (BRIDGE && window.DS.apkVersion) ? window.DS.apkVersion() : null;
@@ -1246,6 +1294,8 @@ async function startRecLP(myId){
     micFail('unsupported'); return;
   }
   let stream = null, lastErr = null;
+  if (BRIDGE && typeof window.DS.micGranted === 'function'
+      && !window.DS.micGranted()) asrBusy('正在等待麦克风授权…');
   // 壳内：系统麦克风权限没给时先弹授权，等用户点完再录音
   if (BRIDGE && typeof window.DS.micGranted === 'function'){
     try{
@@ -1256,6 +1306,7 @@ async function startRecLP(myId){
       }
     }catch(e){}
   }
+  const openTip = setTimeout(() => asrBusy('正在打开麦克风…'), 350);   // 慢时才提示，正常一闪而过
   for (let attempt = 0; attempt < 2; attempt++){
     try{ stream = await navigator.mediaDevices.getUserMedia({audio: true}); break; }
     catch(e){
@@ -1266,11 +1317,14 @@ async function startRecLP(myId){
       else break;
     }
   }
+  clearTimeout(openTip);
   if (!stream){
+    asrBusyOff();
     const e = lastErr || {};
     micFail((e.name || '') + ' ' + (e.message || ''));
     return;
   }
+  asrBusyOff();
   if (myId !== pressId || !pressDown){        // 授权弹窗期间手指已松开：不录，避免卡死在录音状态
     stream.getTracks().forEach(t => t.stop());
     log('INFO', 'asr', '按键已松开，取消录音');
@@ -1326,22 +1380,24 @@ async function onRecStop(){
   if (recStream){ recStream.getTracks().forEach(t => t.stop()); recStream = null; }
   const blob = new Blob(recChunks, {type: (r && r.mimeType) || 'audio/webm'});
   recChunks = [];
-  if (blob.size < 2000){ log('WARN', 'asr', '录音太短，已丢弃'); return; }
+  if (blob.size < 2000){ log('WARN', 'asr', '录音太短，已丢弃'); asrNotice('录音太短，已取消'); return; }
   await transcribe(blob, 'speech.webm');
 }
 $('#asrfile').onchange = async e => {         // 兜底：直接选现成录音文件
   const f = e.target.files[0]; e.target.value = '';
   if (!f) return;
-  await transcribe(f, f.name);
+  await transcribe(f, f.name, '正在识别音频…');
 };
 function asrUrl(){                            // 官方为 /v1/tools/asr；base 带不带 /v1 都兼容
   const b = (cfg.base || DEF.base).replace(/\/+$/, '');
   return (/\/v1$/.test(b) ? b : b + '/v1') + '/tools/asr';
 }
-async function transcribe(blob, name){
+async function transcribe(blob, name, busyLabel){
   if (!cfg.key){ await uiAlert('先在「设置」里填 API Key', '还没填 Key'); return; }
   if (blob.size > 8 * 1024 * 1024){ await uiAlert('音频超过 8MiB 上限', '音频太大'); return; }
   const ph = $('#input').placeholder; $('#input').placeholder = '语音识别中…';
+  asrBusy(busyLabel || '正在识别语音…');
+  let ok = false;
   try{
     const wav = await toWav16k(blob);
     const fd = new FormData();
@@ -1356,11 +1412,15 @@ async function transcribe(blob, name){
     if (!j || !j.text) throw new Error('返回为空');
     $('#input').value = ($('#input').value ? $('#input').value + ' ' : '') + j.text;
     log('INFO', 'asr', `识别${j.duration_ms ? ' ' + (j.duration_ms / 1000).toFixed(1) + 's' : ''}：` + j.text.slice(0, 60));
+    ok = true;
+    asrBusyDone('已转成文字，可编辑后发送');
   }catch(err){
+    asrBusyOff();
     await uiAlert('识别失败：' + (err.message || err)
       + '\n（ASR 是 DeepSeek 官方 /v1/tools/asr 接口：需官方地址与 Key，音频须 ≤120s）', '识别失败');
     log('ERROR', 'asr', String(err.message || err));
   }finally{
+    if (!ok) asrBusyOff();
     $('#input').placeholder = ph; $('#input').focus();
   }
 }
