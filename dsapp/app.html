@@ -299,7 +299,7 @@ const DEF = {
   updurl: 'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/app.html',
   prov: 'deepseek', lan: ''
 };
-const APP_VERSION = '1.9.8';               // 与 GitHub 上的比对，壳据此热更新
+const APP_VERSION = '1.9.9';               // 与 GitHub 上的比对，壳据此热更新
 const BRIDGE = !!(window.DS && typeof window.DS.checkUpdate === 'function');
 let cfg = Object.assign({}, DEF, store.get('cfg', {}));
 let msgs = store.get('msgs', []);        // {role, content, reasoning?, files?}
@@ -1117,7 +1117,7 @@ function pickMime(){
     if (MediaRecorder.isTypeSupported(m)) return m;
   return '';
 }
-function micFail(why){                         // 说清原因，再问要不要改选录音文件
+function micFail(why){                         // 说清原因，再问要不要改选录音文件 / 开权限
   let msg;
   const cur = (BRIDGE && window.DS.apkVersion) ? window.DS.apkVersion() : null;
   if (BRIDGE && (!window.DS.apkVersion || legacyShell(cur)))
@@ -1126,9 +1126,20 @@ function micFail(why){                         // 说清原因，再问要不要
     msg = '麦克风被拒绝。请到 系统设置 → 应用 → DS 口袋 → 权限 → 开启麦克风，然后彻底关掉 App 重新打开。';
   else if (/NotFound|Devices/i.test(why))
     msg = '没有找到可用的麦克风设备。';
+  else if (/NotReadable/i.test(why))
+    msg = '麦克风打不开（NotReadableError）。常见原因：另一个 App 正在通话/录音占着麦克风，' +
+          '或系统的麦克风权限没真正开启（部分机型还需要"允许修改音频设置"）。\n\n' +
+          '处理：关掉微信/通话/录音类 App 再试；到 系统设置 → 应用 → DS 口袋 → 权限 里确认麦克风为"允许"。';
   else if (/unsupported/.test(why))
     msg = '当前环境不支持录音（浏览器需 HTTPS 访问；或请使用 DS 口袋 App）。';
   else msg = '无法使用麦克风：' + why;
+  if (BRIDGE && window.DS.openAppSettings && /NotAllowed|Permission|NotReadable/i.test(why)){
+    if (confirm(msg + '\n\n点「确定」直接打开本 App 的权限设置；点「取消」改为选择一个现成的录音文件。')){
+      try{ window.DS.openAppSettings(); }catch(e){}
+      return;
+    }
+    $('#asrfile').click(); return;
+  }
   if (confirm(msg + '\n\n改为选择一个现成的录音文件（wav/m4a/mp3…）来识别吗？')) $('#asrfile').click();
 }
 async function startRecLP(myId){
@@ -1137,11 +1148,29 @@ async function startRecLP(myId){
     log('WARN', 'asr', '此环境不支持录音（需 HTTPS 或 App 壳）');
     micFail('unsupported'); return;
   }
-  let stream;
-  try{
-    stream = await navigator.mediaDevices.getUserMedia({audio: true});
-  }catch(e){
-    log('WARN', 'asr', '麦克风不可用（' + (e.name || '') + ' ' + e.message + '）');
+  let stream = null, lastErr = null;
+  // 壳内：系统麦克风权限没给时先弹授权，等用户点完再录音
+  if (BRIDGE && typeof window.DS.micGranted === 'function'){
+    try{
+      if (!window.DS.micGranted() && window.DS.reqMic){
+        window.DS.reqMic();
+        for (let i = 0; i < 40 && !window.DS.micGranted(); i++)
+          await new Promise(r => setTimeout(r, 100));      // 最多等 4s
+      }
+    }catch(e){}
+  }
+  for (let attempt = 0; attempt < 2; attempt++){
+    try{ stream = await navigator.mediaDevices.getUserMedia({audio: true}); break; }
+    catch(e){
+      lastErr = e;
+      log('WARN', 'asr', `麦克风不可用（第${attempt + 1}次：${e.name || ''} ${e.message || ''}）`);
+      if (e && e.name === 'NotReadableError' && attempt === 0)
+        await new Promise(r => setTimeout(r, 320));        // 上次录音刚释放/设备忙 → 稍等重试一次
+      else break;
+    }
+  }
+  if (!stream){
+    const e = lastErr || {};
     micFail((e.name || '') + ' ' + (e.message || ''));
     return;
   }

@@ -5,7 +5,7 @@
 
 ## 直接安装 APK（推荐）
 
-1. 下载本目录的 `DSPocket.apk`（42KB，v1.0）；
+1. 下载本目录的 `DSPocket.apk`（约 61KB，v1.9.9，versionCode 14）；
 2. 手机上点开安装（允许"未知来源"）；无签名警告为正常现象——用的是自签名；
 3. 首次启动进入「设置」填 API Key 即用。
 
@@ -84,6 +84,21 @@ APK 是个 WebView 壳，**每次启动自动从 GitHub 拉取本目录最新的
 - **日志**：连接/请求/用量/错误分级记录（保留最近 200 条），可一键复制导出
 - **数据**：设置与对话持久化在浏览器 localStorage，断电不丢；可一键清空
 
+## 源码与构建（android/）
+
+APK 壳完整源码在 `android/`：`src/com/leeck/dsapp/MainActivity.java`（WebView 壳 + JS 桥 +
+自动热更 + APK 下载安装 + 麦克风授权）、`AndroidManifest.xml`、`res/mipmap-*/`（五档图标）、
+`build.sh`（无 gradle 纯命令行构建：自动下载 platform / build-tools / R8，一次产出签名 APK）。
+
+```sh
+cd android && sh build.sh      # 产物：../DSPocket.apk
+```
+
+**签名密钥**：`dsapp.keystore`（PKCS12，alias `dsapp`，密码 `dsapp2026`，
+SHA256 `280a77fb5863f52982f1e94abafeff24a8161e90dc2a61eb2b23064b2f9428e3`）。
+所有已发布 APK 均用它签名，同签名可覆盖安装；密钥丢失须换签名（用户需卸载重装），请自行备份。
+仓库公开时密钥与密码也随之公开，任何人都能签出"同身份"安装包，介意安全可转私有仓库。
+
 ## 定位说明
 
 这是**单人**聊天：一份对话、一个 API Key、无用户系统、无多会话管理，
@@ -108,12 +123,30 @@ APK 是个 WebView 壳，**每次启动自动从 GitHub 拉取本目录最新的
 - **v1.9.7**：壳自带的启动自检用“版本号不相等”判断，挂代理时 CDN 缓存的 version.json 滞后就会误报
   “发现新 APK”并下载、失败后跳浏览器（即使已是最新 APK）。现在页面启动时会关掉壳的自检，
   改由页面按“远端版本更高才算新”接管：页面自动热更，APK 只显示按钮不自动下载。
+- **v1.9.8**：提供**已签名**的 `DSPocket.apk`（versionCode 13，内置 v1.9.8 页面），
+  修复此前只有未签名包导致无法安装/覆盖的问题；壳补 WebView 麦克风授权，
+  长按输入框说话在 App 内可直接录音（此前只能退回“选音频文件”）。
+  壳源码（`android/`）与签名密钥（`dsapp.keystore`）随仓库发布，可自行复现构建。
+- **v1.9.9**：修复长按说话在真机上仍报 `NotReadableError: Could not start audio source` 的问题——
+  根因是 WebView 录音除 `RECORD_AUDIO` 外还需要 `MODIFY_AUDIO_SETTINGS` 才能打开音频设备：
+  - 壳（versionCode 14）：补 `MODIFY_AUDIO_SETTINGS` 权限；WebView 权限请求改为
+    “系统未授权时先弹授权、拿到结果再 grant”（此前直接 deny，导致录音设备打不开）；
+    新增桥方法 `micGranted / reqMic / openAppSettings`。
+  - 页面（1.9.9）：长按前若壳报告未授权会先触发系统授权并等待（最多 4s）；
+    `NotReadableError` 自动延时 320ms 重试一次（上一次录音刚释放时设备常短暂占用）；
+    失败提示可直接打开本 App 权限设置，也可改选音频文件。
+  **已装 v1.9.8 及更早壳的用户**：页面热更只能修页面层，`MODIFY_AUDIO_SETTINGS`
+  是清单权限必须换壳，请安装本次的 `DSPocket.apk`（同签名可直接覆盖）。
 
 ## APK 说明
 
-- `DSPocket.apk`（v1.9.3 已签名旧包）已从仓库移除，现提供 **`DSPocket-1.9.4-unsigned.apk`（未签名）**：
-  修复壳的更新自检（版本取不到时不再强制更新；APK/页面均按“远端更高才算新”判断），内置页面 v1.9.7。
-- 未签名包不能直接安装，需用同一把密钥签名后才能覆盖安装旧版：
-  `apksigner sign --ks 你的.p12 --ks-alias dsapp --out DSPocket.apk DSPocket-1.9.4-unsigned.apk`，
-  证书 SHA-256 须为 `28:0A:77:FB:58:63:F5:29…`。
-- `version.json` 的 `apk` 仍为 1.9.3，签名包上传前不会触发任何 APK 更新提示。
+- **`DSPocket.apk`（v1.9.9 / versionCode 14，已签名，可直接安装）**：内置 v1.9.9 页面，
+  壳带 WebView 麦克风授权（onPermissionRequest → 先申请系统权限再 grant）+
+  `RECORD_AUDIO` / `MODIFY_AUDIO_SETTINGS` 权限。
+  同签名（SHA-256 `280a77fb…`）可直接覆盖 v1.9.2 及以后各版；更早的旧签名版本需卸载重装一次。
+- `DSPocket-1.9.4-unsigned.apk` / `DSPocket-1.9.5-unsigned.apk` 为历史未签名包，
+  需用同一把密钥签名后才能安装，仅保留备查。
+- `version.json` 的 `apk` 已为 1.9.9；页面 v1.9.7+ 启动时接管热更与 APK 提示，
+  按“远端版本更高才算新”判断（壳自检误报已关闭）。
+- 密钥与构建：`dsapp.keystore`（alias `dsapp`，密码 `dsapp2026`）+ `android/`
+  （`sh android/build.sh` 一键出包），详见下节。
