@@ -5,7 +5,7 @@
 
 ## 直接安装 APK（推荐）
 
-1. 下载本目录的 `DSPocket.apk`（约 61KB，v1.9.10，versionCode 15）；
+1. 下载本目录的 `DSPocket.apk`（约 65KB，v1.9.11，versionCode 16）；
 2. 手机上点开安装（允许"未知来源"）；无签名警告为正常现象——用的是自签名；
 3. 首次启动进入「设置」填 API Key 即用。
 
@@ -143,16 +143,24 @@ SHA256 `280a77fb5863f52982f1e94abafeff24a8161e90dc2a61eb2b23064b2f9428e3`）。
   的隐式权限），系统按老应用处理、WebView 也回退旧视口行为。
   现已补 `uses-sdk minSdk 21 / targetSdk 34`，并显式 `setUseWideViewPort(false)`、
   `setLoadWithOverviewMode(false)`、`setTextZoom(100)`，布局宽度等于屏幕宽度。
+- **v1.9.11（versionCode 16）**：美化全部弹窗。
+  - 页面：内置深色圆角弹窗（遮罩模糊、缩放入场动画、危险操作红色按钮），
+    替换全部 `alert/confirm` 原生对话框；导入完成、清空对话、删除预设等流程改为
+    先确认再执行，长文案可滚动。
+  - 壳：实现页面调用的 `DS.saveFile`（系统“保存到…”对话框，导出 .json 到自选位置）；
+    并对残留的 JS `alert/confirm/prompt` 统一使用 Material 对话框，标题显示「DS 口袋」，
+    不再出现“网址为 file:// 的网页显示”这种老式标题。
 
 ## APK 说明
 
-- **`DSPocket.apk`（v1.9.10 / versionCode 15，已签名，可直接安装）**：内置 v1.9.10 页面，
+- **`DSPocket.apk`（v1.9.11 / versionCode 16，已签名，可直接安装）**：内置 v1.9.11 页面，
   `targetSdkVersion 34`（不再有“旧版 Android”提示），壳带 WebView 麦克风授权
-  （onPermissionRequest → 先申请系统权限再 grant）+ `RECORD_AUDIO` / `MODIFY_AUDIO_SETTINGS` 权限。
+  （onPermissionRequest → 先申请系统权限再 grant）+ `RECORD_AUDIO` / `MODIFY_AUDIO_SETTINGS` 权限，
+  支持导出时弹系统“保存到…”对话框（`DS.saveFile`）。
   同签名（SHA-256 `280a77fb…`）可直接覆盖 v1.9.2 及以后各版；更早的旧签名版本需卸载重装一次。
 - `DSPocket-1.9.4-unsigned.apk` / `DSPocket-1.9.5-unsigned.apk` 为历史未签名包，
   需用同一把密钥签名后才能安装，仅保留备查。
-- `version.json` 的 `apk` 已为 1.9.10；页面 v1.9.7+ 启动时接管热更与 APK 提示，
+- `version.json` 的 `apk` 已为 1.9.11；页面 v1.9.7+ 启动时接管热更与 APK 提示，
   按“远端版本更高才算新”判断（壳自检误报已关闭）。
 - 密钥与构建：`dsapp.keystore`（alias `dsapp`，密码 `dsapp2026`）+ `android/`
   （`sh android/build.sh` 一键出包），详见下节。

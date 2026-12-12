@@ -2,9 +2,11 @@ package com.leeck.dsapp;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.DownloadManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
@@ -12,6 +14,8 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Environment;
+import android.webkit.JsPromptResult;
+import android.webkit.JsResult;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
@@ -53,6 +57,7 @@ public class MainActivity extends Activity {
     private boolean dlReceiverReg = false;
     private PermissionRequest pendingPerm = null;   // 等待系统授权后要 grant 的 WebView 请求
     private boolean askedMic = false;
+    private String pendingSaveText = null;          // 等待“保存到…”对话框返回的内容
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -106,6 +111,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onActivityResult(int req, int res, Intent data) {
+        if (req == 2) { saveResult(res, data); return; }
         if (req != 1 || fileCb == null) { super.onActivityResult(req, res, data); return; }
         fileCb.onReceiveValue(res == RESULT_OK && data != null && data.getData() != null
             ? new Uri[]{data.getData()} : null);
@@ -139,6 +145,37 @@ public class MainActivity extends Activity {
         catch (Exception e) {
             try (InputStream in = getAssets().open("app.html")) { return readAll(in); }
             catch (Exception ignored) { return ""; }
+        }
+    }
+
+    /* ------------------------------------------------ 导出：系统“保存到…”对话框 */
+    private void saveText(String name, String text) {
+        pendingSaveText = text == null ? "" : text;
+        Intent i = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+        i.addCategory(Intent.CATEGORY_OPENABLE);
+        i.setType("application/json");
+        i.putExtra(Intent.EXTRA_TITLE, name == null ? "dsapp-backup.json" : name);
+        try { startActivityForResult(i, 2); }
+        catch (Exception e) { pendingSaveText = null; toast("系统没有文件保存对话框，无法导出"); }
+    }
+
+    private void saveResult(int res, Intent data) {
+        final String text = pendingSaveText;
+        pendingSaveText = null;
+        if (res != RESULT_OK || data == null || data.getData() == null) { toast("已取消保存"); return; }
+        new Thread(new SaveWrite(data.getData(), text), "savefile").start();
+    }
+
+    private class SaveWrite implements Runnable {
+        private final Uri uri; private final String text;
+        SaveWrite(Uri u, String t) { uri = u; text = t; }
+        @Override public void run() {
+            try (OutputStream o = getContentResolver().openOutputStream(uri)) {
+                if (o == null) throw new Exception("无法写入该位置");
+                o.write(text.getBytes(StandardCharsets.UTF_8));
+                o.flush();
+                toast("已保存到所选位置");
+            } catch (Exception e) { toast("保存失败：" + e.getMessage()); }
         }
     }
 
@@ -351,6 +388,59 @@ public class MainActivity extends Activity {
         @Override public void onPermissionRequest(PermissionRequest request) {
             runOnUiThread(new PermRun(request));
         }
+        /* 兜底：任何残留的 alert/confirm/prompt 都用 Material 对话框，别露出 file:// 标题 */
+        private AlertDialog.Builder dlg() {
+            return new AlertDialog.Builder(MainActivity.this,
+                android.R.style.Theme_DeviceDefault_Dialog_Alert);
+        }
+        @Override public boolean onJsAlert(WebView v, String url, String msg, final JsResult r) {
+            try {
+                dlg().setTitle("DS 口袋").setMessage(msg)
+                    .setPositiveButton("知道了", new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface d, int w) { r.confirm(); }
+                    })
+                    .setOnCancelListener(new DialogInterface.OnCancelListener() {
+                        @Override public void onCancel(DialogInterface d) { r.cancel(); }
+                    }).show();
+            } catch (Exception e) { r.confirm(); }
+            return true;
+        }
+        @Override public boolean onJsConfirm(WebView v, String url, String msg, final JsResult r) {
+            try {
+                dlg().setTitle("DS 口袋").setMessage(msg)
+                    .setPositiveButton("确定", new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface d, int w) { r.confirm(); }
+                    })
+                    .setNegativeButton("取消", new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface d, int w) { r.cancel(); }
+                    })
+                    .setOnCancelListener(new DialogInterface.OnCancelListener() {
+                        @Override public void onCancel(DialogInterface d) { r.cancel(); }
+                    }).show();
+            } catch (Exception e) { r.cancel(); }
+            return true;
+        }
+        @Override public boolean onJsPrompt(WebView v, String url, String msg, String def,
+                                            final JsPromptResult r) {
+            try {
+                final android.widget.EditText et = new android.widget.EditText(MainActivity.this);
+                et.setText(def == null ? "" : def);
+                et.setSelection(et.getText().length());
+                dlg().setTitle("DS 口袋").setMessage(msg).setView(et)
+                    .setPositiveButton("确定", new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface d, int w) {
+                            r.confirm(et.getText().toString());
+                        }
+                    })
+                    .setNegativeButton("取消", new DialogInterface.OnClickListener() {
+                        @Override public void onClick(DialogInterface d, int w) { r.cancel(); }
+                    })
+                    .setOnCancelListener(new DialogInterface.OnCancelListener() {
+                        @Override public void onCancel(DialogInterface d) { r.cancel(); }
+                    }).show();
+            } catch (Exception e) { r.cancel(); }
+            return true;
+        }
     }
 
     /* WebView 的 getUserMedia：已授权就 grant；未授权先弹系统授权，拿到结果再 grant */
@@ -389,6 +479,12 @@ public class MainActivity extends Activity {
         }
     }
 
+    private class SaveRun implements Runnable {
+        private final String name; private final String text;
+        SaveRun(String n, String t) { name = n; text = t; }
+        @Override public void run() { saveText(name, text); }
+    }
+
     private class SettingsRun implements Runnable {
         @Override public void run() {
             try {
@@ -420,6 +516,9 @@ public class MainActivity extends Activity {
         @JavascriptInterface public boolean micGranted() { return MainActivity.this.micGranted(); }
         @JavascriptInterface public void reqMic() { runOnUiThread(new MicRun()); }
         @JavascriptInterface public void openAppSettings() { runOnUiThread(new SettingsRun()); }
+        @JavascriptInterface public void saveFile(String name, String text) {
+            runOnUiThread(new SaveRun(name, text));
+        }
         @JavascriptInterface public void openUrl(String u) { openInBrowser(u); }
         @JavascriptInterface public void dlApk(String url) {
             downloadApk(url, JSDELIVR_APK_URL, DEFAULT_APK_URL);

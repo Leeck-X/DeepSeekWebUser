@@ -114,6 +114,26 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
 #qbar{display:flex;align-items:center;gap:8px;margin:0 12px 4px;padding:5px 10px;
   font-size:12px;color:var(--muted);background:var(--bg3);border-radius:8px}
 #qbar span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* ---------- 应用内弹窗（替代系统 alert/confirm） ---------- */
+#modal{position:fixed;inset:0;z-index:60;display:none;align-items:center;justify-content:center;
+  padding:24px;background:rgba(6,7,10,.62);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+#modal.on{display:flex;animation:mFade .16s ease-out}
+#mbox{width:100%;max-width:344px;background:linear-gradient(180deg,#1c1e27,#16171e);
+  border:1px solid #2f3240;border-radius:20px;padding:20px 18px 14px;
+  box-shadow:0 24px 70px rgba(0,0,0,.6),0 0 0 1px rgba(255,255,255,.02) inset;
+  animation:mPop .2s cubic-bezier(.2,.9,.3,1.25)}
+#mtitle{font-size:15px;font-weight:650;letter-spacing:.2px;margin-bottom:7px;color:var(--text)}
+#mtext{font-size:13.5px;line-height:1.7;color:#b9bcc9;white-space:pre-wrap;word-break:break-word;
+  max-height:52vh;overflow-y:auto}
+#macts{display:flex;gap:9px;margin-top:18px}
+#macts button{flex:1;padding:11px 0;border-radius:13px;font-size:14px;font-weight:550;
+  background:#242632;border:1px solid #343746;color:#d9dbe4;transition:transform .08s ease}
+#macts button:active{transform:scale(.96)}
+#macts button.pri{background:linear-gradient(180deg,#6a6ef5,#565af0);border-color:#6a6ef5;
+  color:#fff;box-shadow:0 6px 18px rgba(90,94,240,.35)}
+#macts button.danger{background:rgba(224,86,86,.16);border-color:rgba(224,86,86,.5);color:#ff9d9d}
+@keyframes mFade{from{opacity:0}to{opacity:1}}
+@keyframes mPop{from{opacity:0;transform:scale(.93) translateY(8px)}to{opacity:1;transform:none}}
 </style>
 </head>
 <body>
@@ -277,6 +297,12 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
     </div>
   </section>
 
+  <div id="modal"><div id="mbox">
+    <div id="mtitle"></div>
+    <div id="mtext"></div>
+    <div id="macts"></div>
+  </div></div>
+
   <nav>
     <button class="on" data-v="chat"><span class="ico">💬</span>聊天</button>
     <button data-v="settings"><span class="ico">⚙️</span>设置</button>
@@ -299,7 +325,7 @@ const DEF = {
   updurl: 'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/app.html',
   prov: 'deepseek', lan: ''
 };
-const APP_VERSION = '1.9.10';              // 与 GitHub 上的比对，壳据此热更新
+const APP_VERSION = '1.9.11';              // 与 GitHub 上的比对，壳据此热更新
 const BRIDGE = !!(window.DS && typeof window.DS.checkUpdate === 'function');
 let cfg = Object.assign({}, DEF, store.get('cfg', {}));
 let msgs = store.get('msgs', []);        // {role, content, reasoning?, files?}
@@ -319,6 +345,49 @@ function log(level, tag, text){
 const fmtT = ts => { const d = new Date(ts);
   return ('0'+d.getHours()).slice(-2)+':'+('0'+d.getMinutes()).slice(-2)+':'
     +('0'+d.getSeconds()).slice(-2); };
+
+/* ================= 应用内弹窗（替代 alert / confirm） ================= */
+let mClose = null;
+function uiDialog(opt){
+  return new Promise(resolve => {
+    const box = $('#mbox');
+    $('#mtitle').textContent = opt.title || '提示';
+    const txt = $('#mtext');
+    txt.textContent = opt.text || '';
+    txt.style.display = opt.text ? '' : 'none';
+    const acts = $('#macts'); acts.innerHTML = '';
+    (opt.buttons || [{label: '确定', value: true, cls: 'pri'}]).forEach(b => {
+      const el = document.createElement('button');
+      el.textContent = b.label; if (b.cls) el.className = b.cls;
+      el.onclick = () => finish(b.value);
+      acts.appendChild(el);
+    });
+    const finish = v => {
+      if (!mClose) return;
+      mClose = null;
+      $('#modal').classList.remove('on');
+      resolve(v);
+    };
+    mClose = finish;
+    $('#modal').classList.add('on');
+    box.scrollTop = 0;
+  });
+}
+$('#modal').addEventListener('click', e => {
+  if (e.target.id === 'modal' && mClose) mClose(false);   // 点遮罩 = 取消
+});
+async function uiAlert(text, title = '提示'){
+  await uiDialog({title, text, buttons: [{label: '知道了', value: true, cls: 'pri'}]});
+}
+async function uiConfirm(text, opt){
+  opt = opt || {};
+  return await uiDialog({
+    title: opt.title || '确认',
+    text,
+    buttons: [{label: opt.cancel || '取消', value: false},
+              {label: opt.ok || '确定', value: true, cls: opt.danger ? 'danger' : 'pri'}]
+  });
+}
 
 /* ================= 视图切换 ================= */
 document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
@@ -499,7 +568,7 @@ $('#fileinput').onchange = async e => {
       } else {
         const text = await f.text();
         if (looksBinary(text)){                 // 二进制文件当文本发出去只会是乱码
-          alert(`「${f.name}」看起来不是文本文件，已跳过。音频请直接选，会自动识别成文字。`);
+          await uiAlert(`「${f.name}」看起来不是文本文件，已跳过。音频请直接选，会自动识别成文字。`, '已跳过');
           log('WARN', 'file', '二进制文件已跳过: ' + f.name); continue;
         }
         pendingFiles.push({name: f.name, text: text.slice(0, 200 * 1024)});
@@ -713,7 +782,7 @@ async function send(){
   let text = el.value.trim();
   const pending = pendingFiles;
   if (!text && !pending.length) return;
-  if (!cfg.key){ alert('请先在「设置」里填 API Key'); return; }
+  if (!cfg.key){ await uiAlert('请先在「设置」里填 API Key', '还没填 Key'); return; }
   text = text.slice(0, cfg.maxin);
   if (quote){                               // 引用并入本次输入
     text = `【引用】${quote}\n\n` + text;
@@ -902,8 +971,9 @@ $('#regen').onclick = () => {
   store.set('msgs', msgs);
   $('#input').value = last.content; renderMsgs(); send();
 };
-$('#clearchat').onclick = () => {
-  if (confirm('清空全部对话？')){ msgs = []; store.set('msgs', msgs);
+$('#clearchat').onclick = async () => {
+  if (await uiConfirm('全部对话记录将被删除，无法恢复。', {title: '清空对话', ok: '清空', danger: true})){
+    msgs = []; store.set('msgs', msgs);
     newConv(); renderMsgs(); ctxMeter(); }
 };
 /* ---------------- 数据导出 / 导入（换机、重装搬家） ---------------- */
@@ -937,7 +1007,7 @@ async function saveToFile(name, text){
     return 'native';
   }
   if (BRIDGE){                                            // 旧壳没有保存能力
-    alert('当前 APK 壳版本不支持保存文件，请先更新 APK 到 v1.9.5 以上后再导出。\n（数据仍在本机，没有丢失）');
+    await uiAlert('当前 APK 壳版本不支持保存文件，请先更新 APK 到 v1.9.5 以上后再导出。\n（数据仍在本机，没有丢失）', '需要更新 App');
     return null;
   }
   const file = new File([text], name, {type: 'application/json'});
@@ -1085,15 +1155,16 @@ $('#dxfileinput').onchange = async e => {                     // 从文件导入
   try{
     const text = await f.text();
     parsePack(text);                                          // 先校验，不合法就别覆盖
-    if (!confirm(`用「${f.name}」里的数据覆盖当前数据？\\n（覆盖前会自动备份当前数据）`)) return;
+    if (!await uiConfirm(`用「${f.name}」里的数据覆盖当前数据？\n（覆盖前会自动备份当前数据）`,
+        {title: '导入数据', ok: '覆盖导入', cancel: '取消'})) return;
     const r = restoreData(text);
-    alert(`已恢复：${r.ok.join('、')}` + (r.bad.length ? `\\n跳过：${r.bad.join('、')}` : '') + '\\n即将重载');
+    await uiAlert(`已恢复：${r.ok.join('、')}` + (r.bad.length ? `\n跳过：${r.bad.join('、')}` : '') + '\n即将重载', '导入完成');
     location.reload();
-  }catch(err){ alert('导入失败：' + (err.message || err)); log('ERROR', 'import', String(err.message || err)); }
+  }catch(err){ await uiAlert('导入失败：' + (err.message || err), '导入失败'); log('ERROR', 'import', String(err.message || err)); }
 };
-$('#nbclear').onclick = () => {
-  if (!confirm('清空全部状态记录（global 与所有 scene）？')) return;
-  if (!confirm('二次确认：笔记本数据将全部删除，不可恢复。')) return;
+$('#nbclear').onclick = async () => {
+  if (!await uiConfirm('清空全部状态记录（global 与所有 scene）？', {title: '清空笔记本', ok: '继续', danger: true})) return;
+  if (!await uiConfirm('二次确认：笔记本数据将全部删除，不可恢复。', {title: '再确认一次', ok: '全部删除', danger: true})) return;
   NB = {conv: 's' + Date.now(), global: {}, scenes: {}};
   store.set('nb', NB); nbHint();
   log('WARN', 'nb', '笔记本已清空');
@@ -1117,7 +1188,7 @@ function pickMime(){
     if (MediaRecorder.isTypeSupported(m)) return m;
   return '';
 }
-function micFail(why){                         // 说清原因，再问要不要改选录音文件 / 开权限
+async function micFail(why){                   // 说清原因，再问要不要改选录音文件 / 开权限
   let msg;
   const cur = (BRIDGE && window.DS.apkVersion) ? window.DS.apkVersion() : null;
   if (BRIDGE && (!window.DS.apkVersion || legacyShell(cur)))
@@ -1128,22 +1199,22 @@ function micFail(why){                         // 说清原因，再问要不要
     msg = '没有找到可用的麦克风设备。';
   else if (/NotReadable/i.test(why))
     msg = '麦克风打不开（NotReadableError）。常见原因：另一个 App 正在通话/录音占着麦克风，' +
-          '或系统的麦克风权限没真正开启（部分机型还需要"允许修改音频设置"）。\n\n' +
-          '处理：关掉微信/通话/录音类 App 再试；到 系统设置 → 应用 → DS 口袋 → 权限 里确认麦克风为"允许"。';
+          '或系统的麦克风权限没真正开启（部分机型还需要“允许修改音频设置”）。\n\n' +
+          '处理：关掉微信/通话/录音类 App 再试；到 系统设置 → 应用 → DS 口袋 → 权限 里确认麦克风为“允许”。';
   else if (/unsupported/.test(why))
     msg = '当前环境不支持录音（浏览器需 HTTPS 访问；或请使用 DS 口袋 App）。';
   else msg = '无法使用麦克风：' + why;
   if (BRIDGE && window.DS.openAppSettings && /NotAllowed|Permission|NotReadable/i.test(why)){
-    if (confirm(msg + '\n\n点「确定」直接打开本 App 的权限设置；点「取消」改为选择一个现成的录音文件。')){
+    if (await uiConfirm(msg, {title: '麦克风不可用', ok: '打开权限设置', cancel: '选录音文件'})){
       try{ window.DS.openAppSettings(); }catch(e){}
       return;
     }
     $('#asrfile').click(); return;
   }
-  if (confirm(msg + '\n\n改为选择一个现成的录音文件（wav/m4a/mp3…）来识别吗？')) $('#asrfile').click();
+  if (await uiConfirm(msg, {title: '麦克风不可用', ok: '选录音文件', cancel: '算了'})) $('#asrfile').click();
 }
 async function startRecLP(myId){
-  if (!cfg.key){ alert('先在「设置」里填 API Key（ASR 走官方接口）'); return; }
+  if (!cfg.key){ await uiAlert('先在「设置」里填 API Key（ASR 走官方接口）', '还没填 Key'); return; }
   if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia) || !window.MediaRecorder){
     log('WARN', 'asr', '此环境不支持录音（需 HTTPS 或 App 壳）');
     micFail('unsupported'); return;
@@ -1242,8 +1313,8 @@ function asrUrl(){                            // 官方为 /v1/tools/asr；base 
   return (/\/v1$/.test(b) ? b : b + '/v1') + '/tools/asr';
 }
 async function transcribe(blob, name){
-  if (!cfg.key){ alert('先在「设置」里填 API Key'); return; }
-  if (blob.size > 8 * 1024 * 1024){ alert('音频超过 8MiB 上限'); return; }
+  if (!cfg.key){ await uiAlert('先在「设置」里填 API Key', '还没填 Key'); return; }
+  if (blob.size > 8 * 1024 * 1024){ await uiAlert('音频超过 8MiB 上限', '音频太大'); return; }
   const ph = $('#input').placeholder; $('#input').placeholder = '语音识别中…';
   try{
     const wav = await toWav16k(blob);
@@ -1260,8 +1331,8 @@ async function transcribe(blob, name){
     $('#input').value = ($('#input').value ? $('#input').value + ' ' : '') + j.text;
     log('INFO', 'asr', `识别${j.duration_ms ? ' ' + (j.duration_ms / 1000).toFixed(1) + 's' : ''}：` + j.text.slice(0, 60));
   }catch(err){
-    alert('识别失败：' + (err.message || err)
-      + '\n（ASR 是 DeepSeek 官方 /v1/tools/asr 接口：需官方地址与 Key，音频须 ≤120s）');
+    await uiAlert('识别失败：' + (err.message || err)
+      + '\n（ASR 是 DeepSeek 官方 /v1/tools/asr 接口：需官方地址与 Key，音频须 ≤120s）', '识别失败');
     log('ERROR', 'asr', String(err.message || err));
   }finally{
     $('#input').placeholder = ph; $('#input').focus();
@@ -1328,8 +1399,8 @@ $('#testconn').onclick = async () => {
     const j = await r.json();
     const n = (j.data || []).length;
     log('INFO', 'conn', `连接成功，${n} 个模型可用`);
-    alert(`连接成功：${n} 个模型`); balance();
-  }catch(e){ log('ERROR', 'conn', e.message); alert('连接失败：' + e.message); }
+    await uiAlert(`连接成功：${n} 个模型`, '连接正常'); balance();
+  }catch(e){ log('ERROR', 'conn', e.message); await uiAlert('连接失败：' + e.message, '连接失败'); }
 };
 
 /* ================= 设置 ================= */
@@ -1410,7 +1481,7 @@ $('#c_model_custom').oninput = e => { if (VISION_RE.test(e.target.value))
 $('#fetchmodels').onclick = async () => {
   const base = $('#c_base').value.trim().replace(/\/+$/, '');
   const key = $('#c_key').value.trim();
-  if (!key){ alert('先填 API Key'); return; }
+  if (!key){ await uiAlert('先填 API Key', '还没填 Key'); return; }
   try{
     const r = await fetch(base + '/models',
       {headers:{Authorization:'Bearer ' + key}});
@@ -1423,7 +1494,7 @@ $('#fetchmodels').onclick = async () => {
       o.value = o.textContent = id; sel.appendChild(o); });
     log('INFO', 'models', '获取到 ' + ids.length + ' 个模型');
   }catch(e){
-    alert('获取失败：' + e.message + '，可在下方手填模型名');
+    await uiAlert('获取失败：' + e.message + '，可在下方手填模型名', '获取模型失败');
     log('ERROR', 'models', String(e.message));
   }
 };
@@ -1431,10 +1502,10 @@ $('#c_ratio').oninput = e => { $('#ratioval').textContent = e.target.value + '%'
   $('#budgethint').textContent =
     `当前历史预算 ≈ ${Math.round(cfg.win*e.target.value/100/1000)}k token`; };
 $('#c_temp').oninput = e => $('#tempval').textContent = e.target.value;
-$('#savecfg').onclick = () => { applyCfg(); store.set('cfg', cfg);
+$('#savecfg').onclick = async () => { applyCfg(); store.set('cfg', cfg);
   if (BRIDGE) try{ window.DS.setPrefs(JSON.stringify(
     {auto: false, url: cfg.updurl})); }catch(e){}
-  log('INFO','cfg','设置已保存'); alert('已保存'); };
+  log('INFO','cfg','设置已保存'); await uiAlert('设置已保存', '已保存'); };
 
 /* ================= 更新（页面 + APK 双检查） ================= */
 /* 全部走异步 fetch（绝不用同步 Java 桥做网络——那会冻结整个界面）；
@@ -1491,7 +1562,7 @@ async function offerApk(v){
   const u = v.apk_url || APK_URL;
   cp.style.display = '';
   cp.onclick = async () => {
-    try{ await navigator.clipboard.writeText(u); alert('已复制，粘贴到浏览器下载：\n' + u); }
+    try{ await navigator.clipboard.writeText(u); await uiAlert('已复制，粘贴到浏览器下载：\n' + u, '链接已复制'); }
     catch(e){ prompt('长按复制链接：', u); }
   };
   if (legacyShell(v.cur_apk)){                 // 装不上，别再诱导下载
@@ -1563,7 +1634,7 @@ $('#copylogs').onclick = () => {
   navigator.clipboard && navigator.clipboard.writeText(txt);
   log('INFO', 'logs', '已复制 ' + logs.length + ' 条');
 };
-const clearLogs = () => { if (confirm('清空日志？')){ logs = [];
+const clearLogs = async () => { if (await uiConfirm('清空全部日志？', {title: '清空日志', ok: '清空', danger: true})){ logs = [];
   store.set('logs', logs); renderLogs(); } };
 $('#clearlogs').onclick = clearLogs; $('#clearlogs2').onclick = clearLogs;
 
@@ -1594,8 +1665,8 @@ function renderPresets(){
     const del = document.createElement('button'); del.className = 'del';
     del.textContent = '删除';
     del.onclick = async () => {
-      if (!confirm(`删除预设「${p.name}」？`)) return;
-      if (!confirm(`二次确认：删除后不可恢复，确定删除「${p.name}」？`)) return;
+      if (!await uiConfirm(`删除预设「${p.name}」？`, {title: '删除预设', ok: '删除', danger: true})) return;
+      if (!await uiConfirm(`二次确认：删除后不可恢复，确定删除「${p.name}」？`, {title: '再确认一次', ok: '删除', danger: true})) return;
       presets = presets.filter(x => x.id !== p.id);
       store.set('presets', presets);
       renderPresets();
@@ -1613,8 +1684,8 @@ function openEditor(id, name, content){
   $('#pname').focus();
 }
 function closeEditor(){ $('#peditor').style.display = 'none'; editId = null; }
-function applyPreset(p){
-  if (busy){ alert('正在生成，稍候再切换预设'); return; }
+async function applyPreset(p){
+  if (busy){ await uiAlert('正在生成，稍候再切换预设', '请稍候'); return; }
   cfg.sys = p.content;
   store.set('cfg', cfg);
   $('#c_sys').value = p.content;
@@ -1629,18 +1700,18 @@ $('#pimp').onclick = () => $('#pfile').click();
 $('#pfile').onchange = async e => {             // 导入 txt 融合到新建
   const f = e.target.files[0]; e.target.value = '';
   if (!f) return;
-  if (f.size > 500 * 1024){ alert('文件过大（>500KB），请精简'); return; }
+  if (f.size > 500 * 1024){ await uiAlert('文件过大（>500KB），请精简', '文件太大'); return; }
   try{
     const text = await f.text();
     openEditor(null, f.name.replace(/\.[^.]+$/, ''), text.trim());
     log('INFO', 'preset', `已读取 ${f.name}（${text.length} 字），请确认保存`);
   }catch(err){ log('ERROR', 'preset', String(err)); }
 };
-$('#psave').onclick = () => {
+$('#psave').onclick = async () => {
   const name = $('#pname').value.trim() || '未命名';
   const content = $('#pcontent').value.trim();
-  if (!content){ alert('内容为空'); return; }
-  if (content.length > 500 * 1024){ alert('内容超 500KB'); return; }
+  if (!content){ await uiAlert('内容为空', '无法保存'); return; }
+  if (content.length > 500 * 1024){ await uiAlert('内容超 500KB', '太大'); return; }
   if (editId != null){
     const p = presets.find(x => x.id === editId);
     if (p){ p.name = name; p.content = content; }
