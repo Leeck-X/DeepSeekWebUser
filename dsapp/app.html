@@ -71,6 +71,11 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
 #send{width:46px;height:46px;border-radius:50%;background:var(--brand);
   color:#fff;font-size:20px;flex:none;display:flex;align-items:center;justify-content:center}
 #send.stop{background:var(--err)}
+#micbtn{width:42px;height:42px;border-radius:50%;flex:none;font-size:18px;
+  background:var(--bg3);border:1px solid var(--line);color:var(--muted)}
+#micbtn.rec{background:rgba(224,86,86,.18);border-color:var(--err);color:#ff9b9b;
+  animation:micPulse 1.2s ease-in-out infinite}
+@keyframes micPulse{50%{box-shadow:0 0 0 9px rgba(224,86,86,.13)}}
 #filebtn{width:42px;height:42px;border-radius:var(--radius-s);flex:none;
   background:var(--bg3);border:1px solid var(--line);font-size:19px;color:var(--muted)}
 .typing{align-self:flex-start;color:var(--muted);font-size:12px;padding:2px 6px;
@@ -171,7 +176,8 @@ details.think .body{white-space:pre-wrap;max-height:40vh;overflow-y:auto;margin-
         background:none;border:none;padding:2px 4px">✕</button></div>
     <div id="composer">
       <button id="filebtn" title="附件">📎</button>
-      <textarea id="input" placeholder="输入消息…（长按说话）" rows="1"></textarea>
+      <textarea id="input" placeholder="输入消息…" rows="1"></textarea>
+      <button id="micbtn" title="按住说话，松手自动发送">🎤</button>
       <button id="send">➤</button>
     </div>
     <input type="file" id="fileinput" multiple hidden>
@@ -338,7 +344,7 @@ const DEF = {
   updurl: 'https://raw.githubusercontent.com/Leeck-X/DeepSeekWebUser/main/dsapp/app.html',
   prov: 'deepseek', lan: ''
 };
-const APP_VERSION = '1.9.13';              // 与 GitHub 上的比对，壳据此热更新
+const APP_VERSION = '1.9.14';              // 与 GitHub 上的比对，壳据此热更新
 const BRIDGE = !!(window.DS && typeof window.DS.checkUpdate === 'function');
 let cfg = Object.assign({}, DEF, store.get('cfg', {}));
 let msgs = store.get('msgs', []);        // {role, content, reasoning?, files?}
@@ -453,6 +459,8 @@ function bubbleEl(m, idx){
     mk('复制', b => copyText(m.content, b));
     mk('引用', b => { quote = m.content.slice(0, 300); renderQuote();
       $('#input').focus(); });
+    if (m.role === 'user' && idx === lastUserIdx())       // 撤回：仅最新一条用户消息
+      mk('撤回', () => recallUser(idx));
     d.appendChild(acts);
   }
   return d;
@@ -466,6 +474,22 @@ function renderMsgs(){
 function pushMsg(m){ msgs.push(m);
   if (msgs.length > 100) msgs.splice(0, msgs.length - 100);
   store.set('msgs', msgs); renderMsgs(); }
+function lastUserIdx(){
+  for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === 'user') return i;
+  return -1;
+}
+async function recallUser(i){                 // 撤回：删掉这条用户消息及紧随的 AI 回复，内容放回输入框
+  const m = msgs[i]; if (!m || m.role !== 'user') return;
+  if (!await uiConfirm('撤回这条消息？\n（紧随其后的 AI 回复也会一起移除，内容放回输入框可改后重发）',
+      {title: '撤回消息', ok: '撤回', danger: true})) return;
+  let j = i + 1;
+  while (j < msgs.length && msgs[j].role !== 'user') j++;   // 连带移除后面的回复
+  msgs.splice(i, j - i);
+  store.set('msgs', msgs); renderMsgs(); ctxMeter();
+  $('#input').value = m.content || '';
+  $('#input').focus();
+  log('INFO', 'chat', '已撤回一条消息');
+}
 
 /* 复制（剪贴板 API + 兜底）与引用 */
 function fallbackCopy(t){
@@ -1353,35 +1377,36 @@ function stopRec(){
   if (rec && rec.state !== 'inactive') rec.stop();
 }
 $('#reclong').onclick = stopRec;              // 兜底：松手事件丢失时点提示条结束
-/* 长按判定 350ms（仅触摸；鼠标不触发）。安卓长按会触发系统选字/菜单并发 pointercancel，
-   录音开始后忽略 cancel，只认 pointerup / touchend */
-const inp = $('#input');
-inp.addEventListener('pointerdown', e => {
-  if (e.pointerType === 'mouse') return;
-  pressDown = true; const myId = ++pressId;
-  if (lpTimer) clearTimeout(lpTimer);
-  lpTimer = setTimeout(() => { lpTimer = null; lpActive = true; startRecLP(myId); }, 350);
+/* 语音按钮：按住说话（立即开始，无等待），松手结束 → 识别 → 直接发送 */
+const micBtn = $('#micbtn');
+micBtn.addEventListener('contextmenu', e => e.preventDefault());
+micBtn.addEventListener('pointerdown', e => {
+  e.preventDefault();
+  if (pressDown) return;
+  pressDown = true; lpActive = true;
+  const myId = ++pressId;
+  micBtn.classList.add('rec');
+  startRecLP(myId);
 });
-inp.addEventListener('contextmenu', e => { if (lpTimer || lpActive || rec) e.preventDefault(); });
-const lpEnd = () => {
+const micEnd = () => {
+  if (!pressDown) return;
   pressDown = false;
-  if (lpTimer){ clearTimeout(lpTimer); lpTimer = null; }
+  micBtn.classList.remove('rec');
   if (lpActive){ lpActive = false; stopRec(); }
 };
-const lpAbort = () => {                       // cancel：长按尚未触发（如在滚动）才取消；已录音则等松手
-  if (lpTimer){ clearTimeout(lpTimer); lpTimer = null; pressDown = false; }
-};
-window.addEventListener('pointerup', lpEnd);
-window.addEventListener('touchend', lpEnd, {passive: true});
-window.addEventListener('pointercancel', lpAbort);
-window.addEventListener('touchcancel', lpAbort, {passive: true});
+micBtn.addEventListener('pointerup', micEnd);
+micBtn.addEventListener('pointercancel', micEnd);
+micBtn.addEventListener('pointerleave', micEnd);
+window.addEventListener('pointerup', micEnd);
+window.addEventListener('touchend', micEnd, {passive: true});
+window.addEventListener('touchcancel', micEnd, {passive: true});
 async function onRecStop(){
   const r = rec; rec = null;
   if (recStream){ recStream.getTracks().forEach(t => t.stop()); recStream = null; }
   const blob = new Blob(recChunks, {type: (r && r.mimeType) || 'audio/webm'});
   recChunks = [];
   if (blob.size < 2000){ log('WARN', 'asr', '录音太短，已丢弃'); asrNotice('录音太短，已取消'); return; }
-  await transcribe(blob, 'speech.webm');
+  await transcribe(blob, 'speech.webm', '正在识别语音…', true);   // 语音按钮：识别完直接发送
 }
 $('#asrfile').onchange = async e => {         // 兜底：直接选现成录音文件
   const f = e.target.files[0]; e.target.value = '';
@@ -1392,7 +1417,7 @@ function asrUrl(){                            // 官方为 /v1/tools/asr；base 
   const b = (cfg.base || DEF.base).replace(/\/+$/, '');
   return (/\/v1$/.test(b) ? b : b + '/v1') + '/tools/asr';
 }
-async function transcribe(blob, name, busyLabel){
+async function transcribe(blob, name, busyLabel, autoSend){
   if (!cfg.key){ await uiAlert('先在「设置」里填 API Key', '还没填 Key'); return; }
   if (blob.size > 8 * 1024 * 1024){ await uiAlert('音频超过 8MiB 上限', '音频太大'); return; }
   const ph = $('#input').placeholder; $('#input').placeholder = '语音识别中…';
@@ -1413,7 +1438,11 @@ async function transcribe(blob, name, busyLabel){
     $('#input').value = ($('#input').value ? $('#input').value + ' ' : '') + j.text;
     log('INFO', 'asr', `识别${j.duration_ms ? ' ' + (j.duration_ms / 1000).toFixed(1) + 's' : ''}：` + j.text.slice(0, 60));
     ok = true;
-    asrBusyDone('已转成文字，可编辑后发送');
+    if (autoSend){                            // 语音发送：文字直接进输入框并立即发出
+      $('#input').value = j.text;
+      asrBusyDone('已转成文字，正在发送');
+      send();
+    } else asrBusyDone('已转成文字，可编辑后发送');
   }catch(err){
     asrBusyOff();
     await uiAlert('识别失败：' + (err.message || err)
