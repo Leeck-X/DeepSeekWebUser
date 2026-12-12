@@ -66,6 +66,10 @@ public class MainActivity extends Activity {
         s.setDomStorageEnabled(true);
         s.setAllowFileAccess(true);
         s.setMediaPlaybackRequiresUserGesture(false);
+        // 页面自带 viewport meta：布局宽度就该等于 WebView 宽度，避免被压成窄条
+        s.setUseWideViewPort(false);
+        s.setLoadWithOverviewMode(false);
+        s.setTextZoom(100);
         web.setWebChromeClient(new MyChrome());
         web.addJavascriptInterface(new Bridge(), "DS");
         setContentView(web);

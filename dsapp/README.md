@@ -5,7 +5,7 @@
 
 ## 直接安装 APK（推荐）
 
-1. 下载本目录的 `DSPocket.apk`（约 61KB，v1.9.9，versionCode 14）；
+1. 下载本目录的 `DSPocket.apk`（约 61KB，v1.9.10，versionCode 15）；
 2. 手机上点开安装（允许"未知来源"）；无签名警告为正常现象——用的是自签名；
 3. 首次启动进入「设置」填 API Key 即用。
 
@@ -137,16 +137,22 @@ SHA256 `280a77fb5863f52982f1e94abafeff24a8161e90dc2a61eb2b23064b2f9428e3`）。
     失败提示可直接打开本 App 权限设置，也可改选音频文件。
   **已装 v1.9.8 及更早壳的用户**：页面热更只能修页面层，`MODIFY_AUDIO_SETTINGS`
   是清单权限必须换壳，请安装本次的 `DSPocket.apk`（同签名可直接覆盖）。
+- **v1.9.10（versionCode 15）**：修复安装后系统提示“此应用专为旧版 Android 打造”、
+  页面被压成窄条/大面积黑屏的问题。根因是清单一直没写 `uses-sdk`，
+  `targetSdkVersion` 退化为 1（还额外带出 `WRITE_EXTERNAL_STORAGE`、`READ_PHONE_STATE`
+  的隐式权限），系统按老应用处理、WebView 也回退旧视口行为。
+  现已补 `uses-sdk minSdk 21 / targetSdk 34`，并显式 `setUseWideViewPort(false)`、
+  `setLoadWithOverviewMode(false)`、`setTextZoom(100)`，布局宽度等于屏幕宽度。
 
 ## APK 说明
 
-- **`DSPocket.apk`（v1.9.9 / versionCode 14，已签名，可直接安装）**：内置 v1.9.9 页面，
-  壳带 WebView 麦克风授权（onPermissionRequest → 先申请系统权限再 grant）+
-  `RECORD_AUDIO` / `MODIFY_AUDIO_SETTINGS` 权限。
+- **`DSPocket.apk`（v1.9.10 / versionCode 15，已签名，可直接安装）**：内置 v1.9.10 页面，
+  `targetSdkVersion 34`（不再有“旧版 Android”提示），壳带 WebView 麦克风授权
+  （onPermissionRequest → 先申请系统权限再 grant）+ `RECORD_AUDIO` / `MODIFY_AUDIO_SETTINGS` 权限。
   同签名（SHA-256 `280a77fb…`）可直接覆盖 v1.9.2 及以后各版；更早的旧签名版本需卸载重装一次。
 - `DSPocket-1.9.4-unsigned.apk` / `DSPocket-1.9.5-unsigned.apk` 为历史未签名包，
   需用同一把密钥签名后才能安装，仅保留备查。
-- `version.json` 的 `apk` 已为 1.9.9；页面 v1.9.7+ 启动时接管热更与 APK 提示，
+- `version.json` 的 `apk` 已为 1.9.10；页面 v1.9.7+ 启动时接管热更与 APK 提示，
   按“远端版本更高才算新”判断（壳自检误报已关闭）。
 - 密钥与构建：`dsapp.keystore`（alias `dsapp`，密码 `dsapp2026`）+ `android/`
   （`sh android/build.sh` 一键出包），详见下节。
